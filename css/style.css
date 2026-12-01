@@ -1,0 +1,197 @@
+/* 귤귤이 공부방: 크림 바탕, 귤색·민트 파스텔, 동글동글한 글씨, 스티커처럼 폭신한 카드 */
+:root{
+  --bg:#fff7ec;--panel:#ffffff;--line:#f1dcc6;--ink:#5a4332;--mute:#a58a74;
+  --orange:#ff9f5a;--orange-soft:#ffe1c7;--mint:#8fd6bd;--mint-soft:#dcf4ea;--pink:#ffb3b8;--red:#ef6f6c;
+  color-scheme:light;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Gowun Dodum","Noto Sans KR",system-ui,sans-serif;
+  background-image:radial-gradient(var(--orange-soft) 1.6px,transparent 1.6px);background-size:26px 26px}
+h1,h2,.num,.btn,.tab,.chip{font-family:Jua,"Gowun Dodum",sans-serif;font-weight:400}
+.num{font-variant-numeric:tabular-nums}
+h1,h2{margin:0;line-height:1.2}
+.sub{color:var(--mute);margin:4px 0 0;font-size:15px}
+.hint{color:var(--mute);font-size:14px}
+[hidden]{display:none!important}
+
+.btn{font-size:16px;min-height:44px;padding:0 18px;border:2px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;cursor:pointer;box-shadow:0 3px 0 var(--line);transition:transform .1s}
+.btn:hover{border-color:var(--orange)}
+.btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--line)}
+.btn.primary{background:var(--orange);border-color:var(--orange);color:#fff;box-shadow:0 3px 0 #e07f3a}
+.btn.danger{color:var(--red);border-color:#f6cfcd;box-shadow:0 3px 0 #f6cfcd}
+.btn.big{min-width:130px;font-size:19px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+input{font:16px "Gowun Dodum",sans-serif;min-height:44px;padding:0 14px;border:2px solid var(--line);background:#fffdf9;color:var(--ink);border-radius:14px;width:100%}
+input::placeholder{color:#c8b19c}
+
+/* 귤귤이 */
+.mascot{width:120px;height:120px;display:block;margin:0 auto 6px}
+.mascot.small{width:58px;height:58px;margin:0;flex:none}
+.m-body{fill:var(--orange)}
+.m-shine{fill:#fff;opacity:.45}
+.m-leaf{fill:var(--mint);stroke:#5fb79a;stroke-width:2}
+.m-stem{stroke:#8a6a4c;stroke-width:3;fill:none;stroke-linecap:round}
+.m-eye{fill:var(--ink)}
+.m-line{stroke:var(--ink);stroke-width:3;fill:none;stroke-linecap:round}
+.m-cheek{fill:var(--pink);opacity:.8}
+.m-shadow{fill:#000;opacity:.07}
+.m-pen{fill:#ffd36e;stroke:var(--ink);stroke-width:1.5}
+.m-tip{fill:var(--ink)}
+.m-zz{font:16px Jua,sans-serif;fill:var(--mute)}
+.m-closed,.m-zz{display:none}
+body.resting .m-open,body.resting .m-pencil{display:none}
+body.resting .m-closed,body.resting .m-zz{display:inline}
+@media(prefers-reduced-motion:no-preference){
+  .mascot{animation:bob 2.6s ease-in-out infinite}
+  body.focusing .mascot.small{animation:bob 1s ease-in-out infinite}
+  @keyframes bob{50%{transform:translateY(-4px)}}
+}
+
+/* 입장 */
+.join{min-height:100vh;display:grid;place-items:center;padding:24px}
+.join-card{width:min(440px,100%);background:var(--panel);border:2px solid var(--line);border-radius:28px;padding:28px;box-shadow:0 8px 0 var(--line);text-align:center}
+.join-card h1{font-size:36px;color:var(--ink)}
+.join-card form{display:flex;flex-direction:column;gap:14px;margin:22px 0 10px;text-align:left}
+.join-card label{display:flex;flex-direction:column;gap:6px;font-size:15px}
+.join-card label.row{flex-direction:row;align-items:center;gap:10px}
+.join-card label.row input{width:22px;height:22px;min-height:0;accent-color:var(--orange)}
+
+/* 방 */
+.room{padding:18px max(3vw,14px) 32px;max-width:1400px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px}
+.title{font-size:clamp(26px,3vw,34px)}
+.top-actions{display:flex;flex-wrap:wrap;gap:8px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+.grid[data-n="1"]{grid-template-columns:minmax(0,820px)}
+.grid[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:600px){.grid[data-n="2"]{grid-template-columns:1fr}}
+.tile{position:relative;aspect-ratio:4/3;background:var(--orange-soft);border:3px solid #fff;border-radius:24px;overflow:hidden;box-shadow:0 6px 0 var(--line)}
+.tile video{width:100%;height:100%;object-fit:cover;display:block;background:var(--orange-soft)}
+.tile.me video{transform:scaleX(-1)}
+.tile .noCam{position:absolute;inset:0;display:grid;place-items:center;font:56px Jua,sans-serif;color:#fff;background:radial-gradient(circle at 50% 42%,var(--orange) 0 26%,var(--orange-soft) 27%)}
+.tile .cap{position:absolute;left:10px;right:10px;bottom:10px;padding:8px 12px;background:rgba(255,255,255,.92);border-radius:16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.tile .nm{font-family:Jua,sans-serif;font-size:17px}
+.tile .st{font-size:13px;color:var(--mute)}
+.tile .tm{font-family:Jua,sans-serif;font-size:20px;color:var(--orange);white-space:nowrap}
+.tile.focus{border-color:var(--orange)}
+.tile.rest{border-color:var(--mint)}
+.tile.rest .tm{color:#3fa883}
+
+.side{display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--panel);border:2px solid var(--line);border-radius:24px;padding:18px;box-shadow:0 5px 0 var(--line)}
+.panel h2{font-size:20px;margin-bottom:10px}
+.panel h2 .date{font:14px "Gowun Dodum",sans-serif;color:var(--mute);margin-left:6px}
+
+.tabs{display:flex;gap:6px;background:var(--orange-soft);border-radius:999px;padding:4px}
+.tab{flex:1;min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--mute);font-size:16px;cursor:pointer}
+.tab[aria-selected=true]{background:#fff;color:var(--ink);box-shadow:0 2px 0 var(--line)}
+.phase{text-align:center;margin:14px auto 0;font-family:Jua,sans-serif;color:#fff;background:var(--orange);border-radius:999px;padding:2px 14px;width:max-content}
+.phase.rest{background:var(--mint)}
+.clock{text-align:center;font-size:clamp(60px,9vw,88px);line-height:1;margin:8px 0 12px;color:var(--ink)}
+.presets{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.chip{min-height:36px;padding:0 14px;border-radius:999px;border:2px solid var(--line);background:#fff;color:var(--mute);font-size:15px;cursor:pointer}
+.chip.on{border-color:var(--orange);background:var(--orange-soft);color:var(--ink)}
+.chip:disabled{opacity:.45;cursor:default}
+.ctrl{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.statusIn{display:flex;flex-direction:column;gap:6px;font-size:14px;margin-top:16px}
+.today-total{color:var(--mute);font-size:14px;margin:12px 0 0;text-align:center}
+.today-total b{color:var(--orange);font-family:Jua,sans-serif;font-weight:400;font-size:16px}
+
+.checks{list-style:none;margin:0;padding:0}
+.checks li{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:2px dashed var(--line)}
+.checks li:last-child{border-bottom:0}
+.checks input{width:22px;height:22px;min-height:0;margin-top:2px;flex:none;accent-color:var(--mint)}
+.checks .tx{flex:1}
+.checks .tx small{display:block;color:var(--mute);font-size:13px}
+.checks .done .tx{text-decoration:line-through;color:var(--mute)}
+.checks .del{border:0;background:transparent;color:var(--mute);font-size:20px;cursor:pointer;min-height:32px;padding:0 6px}
+.todo-add{display:flex;gap:8px;margin:12px 0 4px}
+.todo-add input{flex:1}
+
+.music-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.player{margin-top:12px;border-radius:18px;overflow:hidden;background:var(--orange-soft)}
+.player iframe{display:block;width:100%;border:0}
+.shared{margin-top:10px;padding:10px 12px;background:var(--mint-soft);border-radius:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}
+
+.upcoming{list-style:none;margin:0 0 12px;padding:0}
+.upcoming li{display:grid;grid-template-columns:4.4em minmax(0,1fr);gap:10px;padding:9px 0;border-bottom:2px dashed var(--line);align-items:center}
+.upcoming .dd{font-size:16px;text-align:center;background:var(--orange-soft);border-radius:999px;padding:2px 0}
+.upcoming .dd.soon{background:var(--pink);color:#fff}
+.upcoming small{display:block;color:var(--mute);font-size:13px}
+.link{color:#e07f3a;font-family:Jua,sans-serif;text-decoration:none}
+
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+
+/* 일정·기록·AI */
+.upcoming li{grid-template-columns:4.4em minmax(0,1fr) auto}
+.btn.wide{width:100%;margin-top:14px}
+.btn:disabled{opacity:.6;cursor:wait}
+.bars{list-style:none;margin:8px 0 0;padding:0}
+.bars li{display:grid;grid-template-columns:6.5em minmax(0,1fr) 3.4em;gap:8px;align-items:center;padding:4px 0;font-size:14px}
+.bars .bk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bars .bt{height:12px;background:var(--orange-soft);border-radius:99px;overflow:hidden}
+.bars .bt i{display:block;height:100%;background:var(--orange);border-radius:99px}
+.bars .bv{text-align:right;color:var(--mute)}
+.ai-result{margin-top:12px;background:var(--mint-soft);border-radius:18px;padding:14px}
+.ai-sum{margin:0 0 10px}
+.ai-days{list-style:none;margin:0;padding:0}
+.ai-days li{display:flex;flex-direction:column;padding:8px 0;border-bottom:2px dashed #bfe6d6;font-size:14px}
+.ai-days li b{font-family:Jua,sans-serif;font-weight:400;font-size:15px}
+.ai-days small{color:var(--mute)}
+.ai-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.add-ev summary{cursor:pointer;font-family:Jua,sans-serif;color:#e07f3a;min-height:36px;display:flex;align-items:center}
+.add-ev form{display:flex;flex-direction:column;gap:8px;margin:8px 0 12px}
+.add-ev label,.settings label{display:flex;flex-direction:column;gap:5px;font-size:14px}
+.settings{border:2px solid var(--line);border-radius:24px;padding:22px;width:min(460px,92vw);background:#fff;color:var(--ink);box-shadow:0 8px 0 var(--line)}
+.settings::backdrop{background:rgba(90,67,50,.35)}
+.settings form{display:flex;flex-direction:column;gap:14px}
+.settings select,.settings textarea{font:16px "Gowun Dodum",sans-serif;padding:10px 12px;border:2px solid var(--line);border-radius:14px;background:#fffdf9;color:var(--ink);width:100%}
+.settings select{min-height:44px}
+.set-btns{display:flex;justify-content:flex-end;gap:8px}
+
+/* 시간표 */
+.day-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.day-nav h2{margin:0;cursor:pointer;text-align:center;flex:1}
+.blocks{list-style:none;margin:8px 0 0;padding:0;position:relative}
+.blk{display:grid;grid-template-columns:3.6em minmax(0,1fr) auto auto;gap:4px 10px;align-items:start;padding:10px 8px;border-radius:16px;margin-bottom:4px;background:#fffaf4}
+.blk .bt-time{font-size:16px;line-height:1.1;color:var(--ink)}
+.blk .bt-time small{display:block;font-size:12px;color:var(--mute);margin-top:2px}
+.blk .bt-task{font-size:15px}
+.blk input{width:22px;height:22px;min-height:0;margin-top:2px;accent-color:var(--mint)}
+.blk.now{background:var(--orange-soft);box-shadow:inset 4px 0 0 var(--orange)}
+.blk.late{box-shadow:inset 4px 0 0 var(--pink)}
+.blk.done .bt-task{text-decoration:line-through;color:var(--mute)}
+.bt-now{color:#e07f3a;font-size:13px}
+.bt-late{color:var(--red);font-size:13px}
+.bt-prog{height:6px;background:#fff;border-radius:99px;overflow:hidden;margin-top:4px}
+.bt-prog i{display:block;height:100%;background:var(--orange)}
+.blk-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.delay{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px;color:var(--mute);padding-left:4px}
+.blk-form{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding:14px;background:#fffaf4;border-radius:18px}
+.blk-form label{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sub-h{font:17px Jua,sans-serif;margin:18px 0 0}
+.presets.left{justify-content:flex-start;margin:8px 0 10px}
+#aiForm textarea{font:16px "Gowun Dodum",sans-serif;padding:10px 12px;border:2px solid var(--line);border-radius:14px;background:#fffdf9;color:var(--ink);width:100%;resize:vertical}
+.ai-ev{display:flex;flex-direction:column;gap:2px;margin-bottom:10px;font-size:14px}
+.ai-ev b{font-family:Jua,sans-serif;font-weight:400}
+.bars li.hint{display:block}
+
+/* 채팅 */
+.chat{margin-top:16px}
+.chat-log{list-style:none;margin:0 0 10px;padding:0;max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.chat-log li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;background:#fffaf4;border-radius:14px;padding:6px 12px;max-width:85%}
+.chat-log li.mine{align-self:flex-end;background:var(--orange-soft)}
+.chat-log li.sys{align-self:center;background:transparent;color:var(--mute);font-size:13px;padding:2px}
+.chat-log b{font-family:Jua,sans-serif;font-weight:400}
+.chat-log small{color:var(--mute);font-size:11px}
+.chat-log .big{font-size:24px;line-height:1}
+.emojis{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.emo{font-size:22px;min-width:44px;min-height:40px;border:2px solid var(--line);background:#fff;border-radius:12px;cursor:pointer}
+.emo:active{transform:scale(.9)}
+.tile .float{position:absolute;bottom:60px;font-size:40px;pointer-events:none;animation:floatUp 2.6s ease-out forwards}
+@keyframes floatUp{0%{opacity:0;transform:translateY(0) scale(.6)}15%{opacity:1;transform:translateY(-10px) scale(1.1)}100%{opacity:0;transform:translateY(-140px) scale(1)}}
+@media(prefers-reduced-motion:reduce){.tile .float{animation:none;opacity:1}}
