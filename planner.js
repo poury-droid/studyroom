@@ -140,6 +140,9 @@
     $('dayLabel').textContent = md(viewDate) + (isToday ? ' 오늘' : '');
     $('dayNoteLine').textContent = [typeName[day.type] || '', day.note || ''].filter(Boolean).join(' · ');
     $('delayBox').hidden = !isToday;
+    const restBak = store.get('restBak:' + viewDate, null);
+    $('restBtn').hidden = !isToday;
+    $('restBtn').textContent = restBak ? '쉬기 취소' : '오늘은 쉬기';
     const ol = $('blocks'); ol.textContent = '';
     if (!day.blocks.length) ol.append(el('li', 'hint', useBase() ? '이날은 시간표가 없어요. "+ 시간 추가"나 AI 도우미로 만들어 보세요.' : '아직 내 시간표가 없어요. "+ 시간 추가"로 직접 넣거나, AI 도우미의 "이번 주 시간표 새로 짜기"를 눌러 보세요.'));
     const n = nowMin();
@@ -220,6 +223,26 @@
   $('dayNext').addEventListener('click', () => { viewDate = addDays(viewDate, 1); $('blkForm').hidden = true; renderDay(); });
   $('dayLabel').addEventListener('click', () => { viewDate = today(); renderDay(); });
   $('resetDay').addEventListener('click', () => { store.del('blocks:' + viewDate); store.del('over:' + viewDate); renderDay(); });
+  // 오늘은 쉬기: 못 끝낸 일을 '할 일 메모'로 옮기고 오늘은 쉬는 날로 바꿔요. 다시 누르면 되돌려요.
+  $('restBtn').addEventListener('click', () => {
+    const t = today(), bk = store.get('restBak:' + t, null);
+    if (bk) {
+      store.set('blocks:' + t, bk.day); store.set('todos', bk.todos); store.del('restBak:' + t);
+      renderDay(); renderTodos(); renderLog(); $('aiMsg').textContent = '쉬기를 취소하고 원래 시간표로 돌렸어요.'; return;
+    }
+    const d = getDay(t);
+    const backup = { day: JSON.parse(JSON.stringify(d)), todos: store.get('todos', []) };
+    const keep = d.blocks.filter((b) => b.done || /스쿼트/.test(b.task));
+    const moved = d.blocks.filter((b) => !b.done && !/스쿼트/.test(b.task));
+    const todos = store.get('todos', []);
+    moved.forEach((b) => todos.push({ text: ('[미룸 ' + md(t) + '] ' + b.task + (b.goal ? ' (' + Math.max(0, b.goal - (b.amount || 0)) + b.unit + ' 남음)' : '')).slice(0, 80), done: false }));
+    store.set('todos', todos);
+    saveDay(t, { type: 'r', note: '오늘은 쉬어요 🍊', blocks: keep });
+    store.set('restBak:' + t, backup);
+    renderDay(); renderTodos(); renderLog();
+    $('aiMsg').textContent = moved.length ? '오늘은 푹 쉬어요! 못 한 ' + moved.length + '개는 "할 일 메모"에 옮겨 뒀어요. AI 도우미의 "내일부터 7일 다시"를 누르면 나눠서 넣어 줘요.' : '오늘은 푹 쉬어요!';
+  });
+
   // 밀렸어요: 지금 이후 아직 안 끝낸 블록을 통째로 미뤄요.
   document.querySelectorAll('[data-delay]').forEach((btn) => btn.addEventListener('click', () => {
     const mins = +btn.dataset.delay, n = nowMin(), d = getDay(today());

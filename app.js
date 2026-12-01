@@ -68,18 +68,32 @@
     startPeer();
   });
 
+  // 화질: 가능하면 1280×720, 초당 24장. 노트·책 글씨가 잘 보이도록 선명도 우선.
+  const VIDEO_HQ = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
+  function tuneSenders(pc) {
+    if (!pc || !pc.getSenders) return;
+    pc.getSenders().forEach((s) => {
+      if (!s.track || s.track.kind !== 'video' || !s.getParameters) return;
+      const p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      const isScreen = typeof screenTrack !== 'undefined' && screenTrack && s.track === screenTrack;
+      p.encodings[0].maxBitrate = isScreen ? 2500000 : 1500000;
+      p.degradationPreference = 'maintain-resolution';
+      s.setParameters(p).catch(() => {});
+    });
+  }
   async function getStream(withCam) {
     let stream = null;
     if (withCam && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ, audio: { echoCancellation: true, noiseSuppression: true } });
       } catch (e) {
-        try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }); } catch (e2) { stream = null; }
+        try { stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ }); } catch (e2) { try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e3) { stream = null; } }
       }
     }
     if (!stream) { stream = blankStream(); camOn = false; hasCam = false; } else { hasCam = stream.getVideoTracks().length > 0; camOn = hasCam; }
     $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
     stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 마이크는 꺼진 채로 시작
+    stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'detail'; } catch (e) {} });
     return stream;
   }
   function blankStream() {
@@ -183,7 +197,10 @@
   }
   function wireCall(call) {
     calls[call.peer] = call;
+    const tune = () => tuneSenders(call.peerConnection);
+    setTimeout(tune, 1500); setTimeout(tune, 5000);
     call.on('stream', (s) => {
+      tune();
       const m = members[call.peer] || {};
       addTile(call.peer, m.name || '참가자', s, false);
       renderMembers();
@@ -302,14 +319,15 @@
   function sendVideoTrack(track) {
     Object.values(calls).forEach((c) => {
       const pc = c.peerConnection; if (!pc) return;
-      pc.getSenders().filter((s) => s.track && s.track.kind === 'video').forEach((s) => { s.replaceTrack(track).catch(() => {}); });
+      pc.getSenders().filter((s) => s.track && s.track.kind === 'video').forEach((s) => { s.replaceTrack(track).then(() => tuneSenders(pc)).catch(() => {}); });
     });
   }
   async function startShare() {
     try {
-      const ds = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false });
+      const ds = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 }, width: { ideal: 1920 } }, audio: false });
       screenTrack = ds.getVideoTracks()[0];
       if (!screenTrack) return;
+      try { screenTrack.contentHint = 'text'; } catch (e) {}
       screenTrack.addEventListener('ended', stopShare);
       sendVideoTrack(screenTrack);
       const t = tiles.me; if (t) { t.video.srcObject = new MediaStream([screenTrack]); t.box.classList.add('sharing'); }

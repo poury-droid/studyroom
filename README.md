@@ -33,12 +33,13 @@
 
 ## 파일 구조
 ```
+폴더 없이 파일만 있어요(GitHub에 한 번에 올리기 쉽게).
 index.html            화면
-css/style.css         디자인
-js/app.js             화상 연결, 타이머, 할 일
-js/planner.js         오늘 할 일, 공부 기록, 내 일정, AI 계획
-js/schedule-data.js   기본 일정 데이터 (일정이 바뀌면 이 파일만 고치면 됨)
-manifest.webmanifest, sw.js, icons/   앱 설치용
+style.css             디자인
+app.js                화상 연결, 화면 공유, 캐릭터, 타이머, 음악, 채팅
+planner.js            시간표, 분량, 교재 진도, 내 일정, AI 도우미
+schedule-data.js      기본 일정 데이터 (일정이 바뀌면 이 파일만 고치면 됨)
+manifest.webmanifest, sw.js, icon-192.png, icon-512.png   앱 설치용
 ```
 
 ## GitHub Pages에 올리기 (무료, 10분)
