@@ -67,6 +67,7 @@
     $('roomInfo').textContent = '연결 중…';
     addTile('me', name, localStream, true);
     updateFlipBtn();
+    if ($('jCam').checked && !hasCam && camFail) $('netMsg').textContent = camFail;
     startPeer();
   });
 
@@ -83,13 +84,34 @@
       s.setParameters(p).catch(() => {});
     });
   }
+  let camFail = '';
+  function camErrText(e) {
+    const n = e && e.name;
+    if (n === 'NotAllowedError' || n === 'SecurityError') return '카메라 권한이 막혀 있어요. 주소창 왼쪽 자물쇠(아이폰은 aA) → 카메라 "허용"으로 바꾼 뒤 "카메라 켜기"를 눌러 주세요.';
+    if (n === 'NotReadableError' || n === 'AbortError') return '다른 앱이나 다른 탭(줌, 카톡 영상통화, 예전에 열어 둔 공부방 등)이 카메라를 쓰고 있어요. 그걸 끄고 "카메라 켜기"를 눌러 주세요.';
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return '카메라를 찾지 못했어요. 카메라가 연결돼 있는지 확인해 주세요.';
+    return '카메라를 켜지 못했어요. "카메라 켜기"를 눌러 다시 시도해 주세요.';
+  }
+  async function openCam() { // 고화질 → 기본 화질 순서로 시도
+    try { return await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ }); }
+    catch (e) { try { return await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e2) { camFail = camErrText(e2); return null; } }
+  }
+  function watchCam(t) {
+    if (!t) return;
+    t.addEventListener('ended', () => {
+      if (!localStream || !localStream.getVideoTracks().includes(t)) return;
+      hasCam = false; camOn = false; $('camBtn').textContent = '카메라 켜기';
+      $('netMsg').textContent = '카메라 연결이 끊겼어요. 다른 앱이 카메라를 가져갔을 수 있어요. "카메라 켜기"를 누르면 다시 켜져요.';
+      sendStatus(); renderMembers();
+    });
+  }
   async function getStream(withCam) {
-    let stream = null;
+    let stream = null; camFail = '';
     if (withCam && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ, audio: { echoCancellation: true, noiseSuppression: true } });
       } catch (e) {
-        try { stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ }); } catch (e2) { try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e3) { stream = null; } }
+        stream = await openCam(); if (!stream) camFail = camFail || camErrText(e);
       }
     }
     if (!stream) { stream = blankStream(); camOn = false; hasCam = false; } else { hasCam = stream.getVideoTracks().length > 0; camOn = hasCam; }
@@ -103,6 +125,7 @@
     $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
     stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 마이크는 꺼진 채로 시작
     stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'detail'; } catch (e) {} });
+    if (hasCam) watchCam(stream.getVideoTracks()[0]);
     return stream;
   }
   function blankStream() {
@@ -391,7 +414,7 @@
       try { nt.contentHint = 'detail'; } catch (e) {}
       const old = localStream.getVideoTracks()[0];
       if (old) { localStream.removeTrack(old); old.stop(); }
-      localStream.addTrack(nt); nt.enabled = camOn;
+      localStream.addTrack(nt); nt.enabled = camOn; watchCam(nt);
       if (!screenTrack) sendVideoTrack(nt);
       facing = next;
       const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
@@ -455,13 +478,27 @@
   // ---------- 카메라·마이크·나가기 ----------
   let micOn = false, micDenied = false;
   $('camBtn').addEventListener('click', () => {
-    if (!hasCam) { $('netMsg').textContent = '카메라가 꺼진 채로 들어왔어요. 카메라를 쓰려면 나가기 후 "카메라 켜고 들어가기"를 체크하고, 브라우저의 카메라 권한을 허용해 주세요.'; return; }
+    if (!hasCam) { enableCam(); return; }
     const vt = localStream.getVideoTracks()[0];
     camOn = !camOn;
     if (vt) vt.enabled = camOn;
     $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
     sendStatus(); renderMembers();
   });
+  async function enableCam() { // 카메라 없이 들어왔거나 끊긴 뒤에 다시 켜기
+    $('netMsg').textContent = '카메라 켜는 중…';
+    const ns = await openCam();
+    if (!ns) { $('netMsg').textContent = camFail; return; }
+    const nt = ns.getVideoTracks()[0]; try { nt.contentHint = 'detail'; } catch (e) {}
+    const old = localStream.getVideoTracks()[0];
+    if (old) { localStream.removeTrack(old); try { old.stop(); } catch (e) {} }
+    localStream.addTrack(nt); watchCam(nt);
+    hasCam = true; camOn = true; facing = 'user';
+    if (!screenTrack) sendVideoTrack(nt);
+    const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.remove('back'); }
+    $('camBtn').textContent = '카메라 끄기'; $('netMsg').textContent = '';
+    updateFlipBtn(); sendStatus(); renderMembers();
+  }
   $('micBtn').addEventListener('click', () => {
     const at = localStream && localStream.getAudioTracks()[0];
     if (!at) { $('netMsg').textContent = '마이크를 쓸 수 없어요. 주소창 왼쪽 자물쇠(또는 aA) 버튼 → 마이크 "허용"으로 바꾼 뒤, 나가기 후 다시 들어와 주세요.'; return; }
