@@ -6,7 +6,7 @@
 <title>명지의 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=19">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -34,6 +34,11 @@
     </svg>
     <h1>명지의 공부방</h1>
     <p class="sub">귤귤이랑 같이 공부해요! 초대 링크를 받은 친구도 같은 방으로 와요.</p>
+    <div id="loginBox" class="login-box">
+      <button type="button" class="btn google" id="googleBtn"><span class="g">G</span> 구글로 로그인</button>
+      <p class="hint" id="whoami">로그인하면 폰·PC 어디서나 같은 계획표를 써요</p>
+      <button type="button" class="chip" id="logoutBtn" hidden>로그아웃</button>
+    </div>
     <form id="joinForm">
       <label>이름<input id="jName" maxlength="20" placeholder="예: 명지" required></label>
       <label>공부방 이름 <small class="hint">(방장이 정해요)</small><input id="jTitle" maxlength="30" placeholder="예: 명지의 공부방"></label>
@@ -69,13 +74,14 @@
     </svg>
       <div>
       <h1 class="title" id="roomTitle">명지의 공부방</h1>
-      <p class="sub" id="roomInfo"></p>
+      <p class="sub"><span id="roomInfo"></span> <span id="syncState" class="sync"></span></p>
       </div>
     </div>
     <div class="top-actions">
       <button class="btn" id="copyLink">초대 링크 복사</button>
       <button class="btn" id="openSettings">설정</button>
       <button class="btn" id="camBtn">카메라 끄기</button>
+      <button class="btn" id="flipBtn" hidden>후면 카메라</button>
       <button class="btn" id="micBtn">마이크 켜기</button>
       <button class="btn" id="shareBtn" hidden>화면 공유</button>
       <button class="btn danger" id="leaveBtn">나가기</button>
@@ -86,8 +92,8 @@
     <section class="videos" aria-label="참가자 화면">
       <div id="grid" class="grid"></div>
       <p class="hint" id="netMsg"></p>
-      <section class="panel chat">
-        <h2>채팅</h2>
+      <section class="panel chat" id="chatBox">
+        <h2 class="chat-h">채팅 <button class="chip" id="chatToggle" type="button">접기</button></h2>
         <ul id="chatLog" class="chat-log" aria-live="polite"></ul>
         <div class="emojis" id="emojis">
           <button type="button" class="emo">👍</button><button type="button" class="emo">🔥</button><button type="button" class="emo">💪</button><button type="button" class="emo">👏</button><button type="button" class="emo">☕</button><button type="button" class="emo">😴</button><button type="button" class="emo">🍊</button><button type="button" class="emo">❤️</button>
@@ -131,11 +137,13 @@
         </form>
         <div class="music-btns">
           <button class="chip" id="lofiBtn" type="button">lofi 라디오</button>
-          <button class="chip" id="shareMusic" type="button" disabled>방에 공유</button>
+          <button class="chip" id="shareMusic" type="button" disabled>방에 같이 듣기</button>
           <button class="chip" id="stopMusic" type="button" hidden>끄기</button>
         </div>
         <p class="hint" id="musicMsg"></p>
         <div id="sharedMusic" class="shared" hidden></div>
+        <div id="volRow" class="vol-row" hidden><span>🔈</span><input type="range" id="volIn" min="0" max="100" step="1" aria-label="음악 소리 크기"><span class="num" id="volVal">60</span></div>
+        <p class="follow" id="followTag" hidden>🎧 같이 듣는 중 <button class="chip" id="unfollow" type="button">그만 듣기</button></p>
         <div id="player" class="player" hidden></div>
       </section>
 
@@ -155,6 +163,7 @@
             <button class="chip" data-delay="30" type="button">30분</button>
             <button class="chip" data-delay="60" type="button">1시간</button>
           </span>
+          <button class="chip" id="carryBtn" type="button">못 한 일 옮기기</button>
           <button class="chip" id="restBtn" type="button">오늘은 쉬기</button>
           <button class="chip" id="resetDay" type="button">기본 계획으로</button>
         </div>
@@ -245,9 +254,12 @@
   </form>
 </dialog>
 
+<script src="config.js?v=19"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.js?v=14"></script>
-<script src="app.js?v=14"></script>
-<script src="planner.js?v=14"></script>
+<script src="schedule-data.js?v=19"></script>
+<script src="app.js?v=19"></script>
+<script src="planner.js?v=19"></script>
+<script src="sync.js?v=19"></script>
 </body>
 </html>

@@ -25,7 +25,7 @@
   // ---------- 입장 ----------
   const params = new URLSearchParams(location.search);
   $('jName').value = store.get('name', '');
-  $('jRoom').value = (params.get('room') || store.get('room', '') || '').slice(0, 24);
+  $('jRoom').value = ''; // 링크로 들어와도 방 코드는 직접 입력해요
   if (params.get('room')) history.replaceState(null, '', location.pathname); // 초대 링크로 들어와도 주소창에서 방 코드를 지워요
   $('jRoomShow').addEventListener('click', () => {
     const show = $('jRoom').type === 'password';
@@ -56,6 +56,7 @@
     if (!name || !room) { $('jMsg').textContent = '이름과 방 코드(영문·숫자)를 적어 주세요.'; return; }
     if (typeof Peer === 'undefined') { $('jMsg').textContent = '화상 연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
     me = { name, room };
+    unlockAudio();
     store.set('name', name); store.set('room', room);
     applyTitle($('jTitle').value.trim() || store.get('title:' + room, '') || '명지의 공부방');
     window.dispatchEvent(new CustomEvent('room-joined', { detail: { name } }));
@@ -65,6 +66,7 @@
     history.replaceState(null, '', location.pathname);
     $('roomInfo').textContent = '연결 중…';
     addTile('me', name, localStream, true);
+    updateFlipBtn();
     startPeer();
   });
 
@@ -91,6 +93,13 @@
       }
     }
     if (!stream) { stream = blankStream(); camOn = false; hasCam = false; } else { hasCam = stream.getVideoTracks().length > 0; camOn = hasCam; }
+    // 카메라를 끄고 들어와도 마이크는 따로 준비해 둬요(꺼진 상태). 그래야 방 안에서 마이크를 켤 수 있어요.
+    if (!stream.getAudioTracks().length && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        mic.getAudioTracks().forEach((t) => stream.addTrack(t));
+      } catch (e) { micDenied = true; }
+    }
     $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
     stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 마이크는 꺼진 채로 시작
     stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'detail'; } catch (e) {} });
@@ -118,6 +127,11 @@
     return '<svg class="' + (cls || 'av') + '" viewBox="0 0 120 120" aria-hidden="true">' + a.body + face + '</svg>';
   }
   let myAvatar = AVATAR_KEYS.includes(store.get('avatar', '')) ? store.get('avatar', '') : 'gyul';
+  window.addEventListener('data-synced', () => {
+    const k = store.get('avatar', ''); if (AVATAR_KEYS.includes(k) && k !== myAvatar) { myAvatar = k; document.querySelectorAll('.av-btn').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.k === k))); }
+    if (!$('jName').value) $('jName').value = store.get('name', '');
+    renderTotals();
+  });
   (function buildPicker() {
     const box = $('avatarPick');
     AVATAR_KEYS.forEach((k) => {
@@ -138,6 +152,8 @@
     let t = tiles[key];
     if (!t) {
       const box = el('div', 'tile' + (isMe ? ' me' : ''));
+      box.title = '눌러서 크게 보기';
+      box.addEventListener('click', () => { const on = !box.classList.contains('big'); document.querySelectorAll('.tile.big').forEach((x) => x.classList.remove('big')); if (on) box.classList.add('big'); });
       const video = el('video'); video.autoplay = true; video.playsInline = true; video.muted = !!isMe;
       const noCam = el('div', 'noCam'); noCam.hidden = true;
       const cap = el('div', 'cap');
@@ -149,7 +165,13 @@
       $('grid').append(box);
       t = tiles[key] = { box, video, nm, st, tm, noCam };
     }
-    if (stream && t.video.srcObject !== stream) { t.video.srcObject = stream; t.video.play().catch(() => {}); }
+    if (stream && t.video.srcObject !== stream) {
+      t.video.srcObject = stream;
+      t.video.play().catch(() => { // 브라우저가 소리 자동 재생을 막으면, 화면을 한 번 누를 때 다시 재생해요
+        $('netMsg').textContent = '다른 사람 소리가 안 들리면 화면을 한 번 눌러 주세요.';
+        document.addEventListener('click', () => { Object.values(tiles).forEach((x) => x.video.play().catch(() => {})); $('netMsg').textContent = ''; }, { once: true });
+      });
+    }
     t.nm.textContent = name + (isMe ? ' (나)' : '');
     if (isMe && t.av !== myAvatar) { t.noCam.innerHTML = avatarSVG(myAvatar); t.av = myAvatar; }
     return t;
@@ -193,7 +215,7 @@
     }
     peer.on('disconnected', () => { $('netMsg').textContent = '중계 서버와 연결이 잠깐 끊겼어요. 다시 연결하는 중…'; try { peer.reconnect(); } catch (e) {} });
     renderMembers();
-    if (nowMusic) $('shareMusic').disabled = false;
+    if (window.studyMusic) setMusicUI();
   }
   function wireCall(call) {
     calls[call.peer] = call;
@@ -218,14 +240,17 @@
       Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
       addChat(out); return;
     }
-    if (msg.t === 'music') {
-      const out = { t: 'music', url: String(msg.url || '').slice(0, 300), by: String(msg.by || '').slice(0, 20) };
+    if (msg.t === 'music' || msg.t === 'msync' || msg.t === 'mstop') {
+      const out = msg.t === 'music' ? { t: 'music', url: String(msg.url || '').slice(0, 300), by: String(msg.by || '').slice(0, 20) }
+        : msg.t === 'mstop' ? { t: 'mstop', by: String(msg.by || '').slice(0, 20) }
+        : { t: 'msync', state: msg.state === 'pause' ? 'pause' : 'play', pos: +msg.pos || 0, vid: String(msg.vid || '').slice(0, 64), at: +msg.at || Date.now() };
       Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
-      showShared(out); return;
+      if (out.t === 'music') window.studyMusic.showShared(out); else if (out.t === 'msync') window.studyMusic.onSync(out); else window.studyMusic.onStop(out);
+      return;
     }
     if (msg.t === 'hello' || msg.t === 'status') {
       members[conn.peer] = cleanInfo(msg.info);
-      if (msg.t === 'hello') { conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) }); sysChat(members[conn.peer].name + '님이 들어왔어요'); }
+      if (msg.t === 'hello') { conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) }); sysChat(members[conn.peer].name + '님이 들어왔어요'); window.studyMusic.late().forEach((m) => conn.send(m)); }
       broadcast();
     }
   }
@@ -248,7 +273,9 @@
       });
     }
     if (msg.t === 'members') setMembers(msg.members);
-    if (msg.t === 'music') showShared(msg);
+    if (msg.t === 'music') window.studyMusic.showShared(msg);
+    if (msg.t === 'msync') window.studyMusic.onSync(msg);
+    if (msg.t === 'mstop') window.studyMusic.onStop(msg);
   }
   function setMembers(m) {
     const next = {};
@@ -265,6 +292,7 @@
       status: String(i.status || '').slice(0, 30),
       cam: i.cam !== false,
       avatar: AVATAR_KEYS.includes(i.avatar) ? i.avatar : 'gyul',
+      mic: !!i.mic,
       sharing: !!i.sharing,
       timer: { mode: t.mode === 'watch' ? 'watch' : 'pomo', phase: t.phase === 'break' ? 'break' : 'focus', running: !!t.running, endAt: +t.endAt || 0, remain: +t.remain || 0, startAt: +t.startAt || 0, acc: +t.acc || 0 }
     };
@@ -288,7 +316,7 @@
       const t = tiles[key];
       if (!t) return;
       const m = all[id];
-      t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '');
+      t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '') + (m.mic ? ' 🎙' : '');
       if (t.av !== m.avatar) { t.noCam.innerHTML = avatarSVG(m.avatar); t.av = m.avatar; }
       t.noCam.hidden = m.cam;
       t.box.classList.toggle('sharing', !!m.sharing);
@@ -348,8 +376,37 @@
   if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) $('shareBtn').hidden = false; // 휴대폰 브라우저는 지원하지 않아 버튼을 숨겨요
   $('shareBtn').addEventListener('click', () => { if (screenTrack) stopShare(); else startShare(); });
 
+
+  // ---------- 카메라 전환 (전면 ↔ 후면) ----------
+  let facing = 'user';
+  async function updateFlipBtn() {
+    try { const ds = await navigator.mediaDevices.enumerateDevices(); $('flipBtn').hidden = !hasCam || ds.filter((d) => d.kind === 'videoinput').length < 2; } catch (e) { $('flipBtn').hidden = true; }
+  }
+  $('flipBtn').addEventListener('click', async () => {
+    if (!hasCam) return;
+    const next = facing === 'user' ? 'environment' : 'user';
+    try {
+      const ns = await navigator.mediaDevices.getUserMedia({ video: Object.assign({}, VIDEO_HQ, { facingMode: { ideal: next } }) });
+      const nt = ns.getVideoTracks()[0]; if (!nt) return;
+      try { nt.contentHint = 'detail'; } catch (e) {}
+      const old = localStream.getVideoTracks()[0];
+      if (old) { localStream.removeTrack(old); old.stop(); }
+      localStream.addTrack(nt); nt.enabled = camOn;
+      if (!screenTrack) sendVideoTrack(nt);
+      facing = next;
+      const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
+      $('flipBtn').textContent = facing === 'user' ? '후면 카메라' : '전면 카메라';
+    } catch (e) { $('netMsg').textContent = '카메라를 바꾸지 못했어요.'; }
+  });
+
   // ---------- 채팅·이모티콘 ----------
   const chatHist = [];
+  let unread = 0;
+  $('chatToggle').addEventListener('click', () => {
+    const f = $('chatBox').classList.toggle('folded'); unread = 0;
+    $('chatToggle').textContent = f ? '펼치기' : '접기';
+    if (!f) $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  });
   const EMOJI = ['👍', '🔥', '💪', '👏', '☕', '😴', '🍊', '❤️'];
   function cleanChat(m) {
     m = m && typeof m === 'object' ? m : {};
@@ -369,6 +426,12 @@
     while (ul.children.length > 100) ul.firstChild.remove();
     ul.scrollTop = ul.scrollHeight;
     if (m.react && !quiet) floatEmoji(m.from, m.text);
+    if (m.sys && !quiet) chime(/들어왔어요$/.test(m.text));
+    if (!m.sys && !quiet && !(peer && m.from === peer.id)) { // 다른 사람 메시지가 오면 '톡' 소리
+      ping();
+      if ($('chatBox').classList.contains('folded')) { unread++; $('chatToggle').textContent = '펼치기 (' + unread + ')'; }
+      try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(m.name + ': ' + m.text.slice(0, 40)); } catch (e) {}
+    }
   }
   function floatEmoji(from, emoji) {
     const t = tiles[peer && from === peer.id ? 'me' : from]; if (!t) return;
@@ -390,7 +453,7 @@
   $('emojis').addEventListener('click', (e) => { const b = e.target.closest('.emo'); if (b) sendChat(b.textContent, true); });
 
   // ---------- 카메라·마이크·나가기 ----------
-  let micOn = false;
+  let micOn = false, micDenied = false;
   $('camBtn').addEventListener('click', () => {
     if (!hasCam) { $('netMsg').textContent = '카메라가 꺼진 채로 들어왔어요. 카메라를 쓰려면 나가기 후 "카메라 켜고 들어가기"를 체크하고, 브라우저의 카메라 권한을 허용해 주세요.'; return; }
     const vt = localStream.getVideoTracks()[0];
@@ -401,9 +464,12 @@
   });
   $('micBtn').addEventListener('click', () => {
     const at = localStream && localStream.getAudioTracks()[0];
-    if (!at) { $('netMsg').textContent = '마이크 권한이 없어요.'; return; }
+    if (!at) { $('netMsg').textContent = '마이크를 쓸 수 없어요. 주소창 왼쪽 자물쇠(또는 aA) 버튼 → 마이크 "허용"으로 바꾼 뒤, 나가기 후 다시 들어와 주세요.'; return; }
     micOn = !micOn; at.enabled = micOn;
     $('micBtn').textContent = micOn ? '마이크 끄기' : '마이크 켜기';
+    $('micBtn').classList.toggle('primary', micOn);
+    $('netMsg').textContent = micOn ? '마이크가 켜졌어요. 다른 사람에게 내 목소리가 들려요.' : '';
+    sendStatus(); renderMembers();
   });
   $('leaveBtn').addEventListener('click', () => {
     try { if (peer) peer.destroy(); } catch (e) {}
@@ -411,9 +477,9 @@
     location.href = location.pathname;
   });
   $('copyLink').addEventListener('click', async () => {
-    const url = location.origin + location.pathname + '?room=' + encodeURIComponent(me.room);
-    try { await navigator.clipboard.writeText(url); $('copyLink').textContent = '복사했어요!'; }
-    catch (e) { $('netMsg').textContent = '초대 링크: ' + url; }
+    const url = location.origin + location.pathname; // 방 코드는 링크에 넣지 않아요. 친구에게 따로 알려 주세요.
+    try { await navigator.clipboard.writeText(url); $('copyLink').textContent = '복사했어요!'; $('netMsg').textContent = '링크에는 방 코드가 없어요. 방 코드는 친구에게 따로 알려 주세요.'; }
+    catch (e) { $('netMsg').textContent = '초대 링크: ' + url + ' (방 코드는 따로 알려 주세요)'; }
     setTimeout(() => { $('copyLink').textContent = '초대 링크 복사'; }, 1800);
   });
 
@@ -429,7 +495,7 @@
   let lastTick = Date.now();
 
   function myInfo() {
-    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar,
+    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar, mic: micOn,
       timer: { mode: tm.mode, phase: tm.phase, running: tm.running, endAt: tm.endAt, remain: tm.remain, startAt: tm.startAt, acc: tm.acc } };
   }
   function saveTimerPrefs() { store.set('timer', { mode: tm.mode, focusMin: tm.focusMin, breakMin: tm.breakMin }); }
@@ -524,6 +590,22 @@
 
   // 알림음 + 브라우저 알림
   let actx = null;
+  function ping() {
+    if (!actx) return;
+    const o = actx.createOscillator(), g = actx.createGain(); o.type = 'triangle'; o.frequency.value = 1046; o.connect(g); g.connect(actx.destination);
+    const t = actx.currentTime; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.start(t); o.stop(t + 0.2);
+  }
+  // 누가 들어오면 '띵동'(올라가는 소리), 나가면 내려가는 소리
+  function chime(up) {
+    if (!actx) return;
+    const notes = up ? [660, 880] : [660, 440];
+    notes.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+      const t = actx.currentTime + i * 0.18; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.start(t); o.stop(t + 0.4);
+    });
+  }
   function unlockAudio() {
     try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {}
     if ('Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
@@ -543,20 +625,19 @@
   }
 
 
-  // ---------- 음악 (유튜브·스포티파이 임베드) ----------
-  // 링크에서 영상/플리 id만 뽑아서 우리가 만든 임베드 주소로만 재생해요(다른 사이트 주소는 열지 않음).
+  // ---------- 음악 (유튜브 같이 듣기·볼륨 / 스포티파이 임베드) ----------
+  // 링크에서 영상·플리 id만 뽑아서 재생해요(다른 사이트 주소는 열지 않음).
+  const okId = (x) => /^[A-Za-z0-9_-]{5,64}$/.test(x || '');
   function parseMusic(url) {
     url = String(url || '').trim();
     let u; try { u = new URL(url); } catch (e) { return null; }
     const host = u.hostname.replace(/^www\.|^m\.|^music\./, '');
-    const ok = (x) => /^[A-Za-z0-9_-]{5,64}$/.test(x || '');
     if (host === 'youtube.com' || host === 'youtu.be') {
       const list = u.searchParams.get('list');
       let v = host === 'youtu.be' ? u.pathname.slice(1) : u.searchParams.get('v');
       if (!v && u.pathname.startsWith('/live/')) v = u.pathname.split('/')[2];
       if (!v && u.pathname.startsWith('/shorts/')) v = u.pathname.split('/')[2];
-      if (ok(v)) return { kind: 'yt', src: 'https://www.youtube.com/embed/' + v + '?autoplay=1' + (ok(list) ? '&list=' + list : ''), url };
-      if (ok(list)) return { kind: 'yt', src: 'https://www.youtube.com/embed/videoseries?autoplay=1&list=' + list, url };
+      if (okId(v) || okId(list)) return { kind: 'yt', v: okId(v) ? v : '', list: okId(list) ? list : '', url };
     }
     if (host === 'open.spotify.com') {
       const m = u.pathname.match(/\/(playlist|album|track|show|episode)\/([A-Za-z0-9]{10,40})/);
@@ -564,39 +645,128 @@
     }
     return null;
   }
-  let nowMusic = null;
-  function playMusic(url, quiet) {
+  // 유튜브 플레이어 API는 처음 재생할 때 한 번만 불러와요.
+  let ytReady = null;
+  function loadYT() {
+    if (ytReady) return ytReady;
+    ytReady = new Promise((res) => {
+      if (window.YT && window.YT.Player) return res();
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(); };
+      const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.append(s);
+    });
+    return ytReady;
+  }
+  let nowMusic = null, yt = null, ytOk = false, isDJ = false, follow = false, pendingSync = null, lastMusicMsg = null, lastSync = null;
+  const vol = () => Math.max(0, Math.min(100, +$('volIn').value || 0));
+  $('volIn').value = String(store.get('vol', 60));
+  $('volIn').addEventListener('input', () => { store.set('vol', vol()); if (yt && ytOk) yt.setVolume(vol()); $('volVal').textContent = vol(); });
+  $('volVal').textContent = vol();
+  function setMusicUI() {
+    const playing = !!nowMusic;
+    $('stopMusic').hidden = !playing;
+    $('shareMusic').disabled = !playing || !peer || nowMusic.kind !== 'yt';
+    $('shareMusic').textContent = isDJ ? '공유 중 · 다시 맞추기' : '방에 같이 듣기';
+    $('volRow').hidden = !(playing && nowMusic.kind === 'yt');
+    $('followTag').hidden = !follow;
+  }
+  function destroyPlayer() {
+    try { if (yt) yt.destroy(); } catch (e) {}
+    yt = null; ytOk = false; $('player').textContent = ''; $('player').hidden = true;
+  }
+  async function playMusic(url, opts) {
+    opts = opts || {};
     const m = parseMusic(url);
     if (!m) { $('musicMsg').textContent = '유튜브나 스포티파이 링크만 재생할 수 있어요.'; return; }
-    const box = $('player'); box.textContent = '';
-    const f = document.createElement('iframe');
-    f.src = m.src; f.allow = 'autoplay; encrypted-media; clipboard-write; picture-in-picture';
-    f.loading = 'lazy'; f.title = '음악 플레이어';
-    f.style.height = m.kind === 'sp' ? '152px' : '200px';
-    box.append(f); box.hidden = false;
-    nowMusic = m; store.set('music', url);
-    $('stopMusic').hidden = false; $('shareMusic').disabled = !peer;
-    $('musicMsg').textContent = quiet ? '' : (m.kind === 'sp' ? '스포티파이에 로그인돼 있으면 전체 곡이 재생돼요.' : '재생이 안 되면 플레이어의 재생 버튼을 한 번 눌러 주세요.');
+    destroyPlayer();
+    if (!opts.follow) { follow = false; }
+    if (!opts.keepDJ) isDJ = false;
+    nowMusic = m; store.set('music', url); $('player').hidden = false;
+    if (m.kind === 'sp') {
+      const f = document.createElement('iframe');
+      f.src = m.src; f.allow = 'autoplay; encrypted-media; clipboard-write'; f.title = '음악 플레이어'; f.style.height = '152px';
+      $('player').append(f);
+      $('musicMsg').textContent = '스포티파이는 같이 듣기와 볼륨 조절이 안 돼요(플레이어 안의 버튼을 써 주세요).';
+      setMusicUI(); return;
+    }
+    $('musicMsg').textContent = '불러오는 중…';
+    try { await loadYT(); } catch (e) { $('musicMsg').textContent = '유튜브를 불러오지 못했어요.'; return; }
+    const holder = document.createElement('div'); $('player').append(holder);
+    const vars = { autoplay: 1, playsinline: 1, rel: 0 };
+    if (m.list) { vars.listType = 'playlist'; vars.list = m.list; }
+    yt = new YT.Player(holder, {
+      height: '200', width: '100%', videoId: m.v || undefined, playerVars: vars,
+      events: {
+        onReady: () => { ytOk = true; yt.setVolume(vol()); if (pendingSync) { applySync(pendingSync); pendingSync = null; } else yt.playVideo(); $('musicMsg').textContent = follow ? '같이 듣는 중이에요.' : ''; },
+        onStateChange: (e) => { if (isDJ && (e.data === 1 || e.data === 2)) sendSync(); },
+        onError: () => { $('musicMsg').textContent = '이 영상은 다른 사이트에서 재생할 수 없게 막혀 있어요. 다른 링크를 써 주세요.'; }
+      }
+    });
+    setMusicUI();
   }
+  // 같이 듣기: 공유한 사람(DJ)의 재생 상태를 보내고, 듣는 사람은 그 위치에 맞춰요.
+  function ytState() {
+    if (!yt || !ytOk) return null;
+    const d = yt.getVideoData ? yt.getVideoData() : {};
+    return { t: 'msync', state: yt.getPlayerState() === 2 ? 'pause' : 'play', pos: +yt.getCurrentTime() || 0, vid: okId(d && d.video_id) ? d.video_id : '', at: Date.now() };
+  }
+  function relay(msg) {
+    if (!peer) return;
+    if (isHost) { if (msg.t === 'music') lastMusicMsg = msg; else lastSync = msg; Object.values(conns).forEach((c) => { if (c.open) c.send(msg); }); }
+    else if (hostConn && hostConn.open) hostConn.send(msg);
+  }
+  function sendSync() { const s = ytState(); if (s) relay(s); }
+  function applySync(s) {
+    if (!yt || !ytOk || !s) return;
+    const want = s.pos + (s.state === 'play' ? Math.max(0, (Date.now() - s.at) / 1000) : 0);
+    const d = yt.getVideoData ? yt.getVideoData() : {};
+    if (s.vid && d && d.video_id && d.video_id !== s.vid) { yt.loadVideoById(s.vid, want); }
+    else if (Math.abs((+yt.getCurrentTime() || 0) - want) > 2) yt.seekTo(want, true);
+    if (s.state === 'pause') yt.pauseVideo(); else yt.playVideo();
+  }
+  function onSync(s) {
+    s = { t: 'msync', state: s.state === 'pause' ? 'pause' : 'play', pos: Math.max(0, +s.pos || 0), vid: okId(s.vid) ? s.vid : '', at: +s.at || Date.now() };
+    lastSync = s; // 마지막 위치는 누구나 기억해 둬요(같이 듣기를 누르면 바로 맞추려고)
+    if (follow) { if (ytOk) applySync(s); else pendingSync = s; }
+  }
+  setInterval(() => { if (isDJ && peer) sendSync(); }, 10000); // 10초마다 위치를 다시 맞춰요
   $('musicForm').addEventListener('submit', (e) => { e.preventDefault(); playMusic($('musicIn').value); });
   $('lofiBtn').addEventListener('click', () => { $('musicIn').value = 'https://www.youtube.com/watch?v=jfKfPfyJRdk'; playMusic($('musicIn').value); });
-  $('stopMusic').addEventListener('click', () => { $('player').textContent = ''; $('player').hidden = true; $('stopMusic').hidden = true; nowMusic = null; $('shareMusic').disabled = true; $('musicMsg').textContent = ''; });
-  $('shareMusic').addEventListener('click', () => {
-    if (!nowMusic || !peer) return;
-    const msg = { t: 'music', url: nowMusic.url, by: me.name };
-    if (isHost) Object.values(conns).forEach((c) => { if (c.open) c.send(msg); });
-    else if (hostConn && hostConn.open) hostConn.send(msg);
-    $('musicMsg').textContent = '방 사람들에게 공유했어요.';
+  $('stopMusic').addEventListener('click', () => {
+    if (isDJ) relay({ t: 'mstop', by: me.name });
+    destroyPlayer(); nowMusic = null; isDJ = false; follow = false; $('musicMsg').textContent = ''; setMusicUI();
   });
+  $('shareMusic').addEventListener('click', () => {
+    if (!nowMusic || !peer || nowMusic.kind !== 'yt') return;
+    isDJ = true; follow = false;
+    relay({ t: 'music', url: nowMusic.url, by: me.name });
+    setTimeout(sendSync, 300);
+    $('musicMsg').textContent = '방 사람들이 "같이 듣기"를 누르면 같은 곳부터 함께 들어요. 내가 멈추거나 넘기면 같이 바뀌어요.';
+    setMusicUI();
+  });
+  $('unfollow').addEventListener('click', () => { follow = false; $('musicMsg').textContent = '같이 듣기를 그만뒀어요. 음악은 계속 나와요.'; setMusicUI(); });
   function showShared(msg) {
     const m = parseMusic(msg && msg.url); if (!m) return;
+    if (isHost) lastMusicMsg = { t: 'music', url: m.url, by: msg.by };
+    isDJ = false; lastSync = null;
     const box = $('sharedMusic'); box.textContent = '';
-    const tx = el('span', null, String(msg.by || '누군가').slice(0, 20) + '님이 음악을 공유했어요');
+    const tx = el('span', null, String(msg.by || '누군가').slice(0, 20) + '님이 음악을 같이 듣자고 해요 🎵');
     const b = el('button', 'chip on', '같이 듣기'); b.type = 'button';
-    b.addEventListener('click', () => { $('musicIn').value = m.url; playMusic(m.url); box.hidden = true; });
+    b.addEventListener('click', () => {
+      unlockAudio(); follow = true; $('musicIn').value = m.url;
+      pendingSync = lastSync;
+      playMusic(m.url, { follow: true }); box.hidden = true;
+    });
     box.append(tx, b); box.hidden = false;
   }
+  function onStop(msg) {
+    if (follow) { destroyPlayer(); nowMusic = null; follow = false; setMusicUI(); $('musicMsg').textContent = String(msg.by || '공유한 사람').slice(0, 20) + '님이 음악을 껐어요.'; }
+    $('sharedMusic').hidden = true;
+    if (isHost) { lastMusicMsg = null; lastSync = null; }
+  }
+  window.studyMusic = { showShared, onSync, onStop, late: () => (lastMusicMsg ? [lastMusicMsg, lastSync].filter(Boolean) : []) };
   if (store.get('music', '')) $('musicIn').value = store.get('music', '');
+  setMusicUI();
 
   window.addEventListener('room-title-change', (e) => {
     if (peer && !isHost) { $('netMsg').textContent = '공부방 이름은 방장만 바꿀 수 있어요.'; return; }

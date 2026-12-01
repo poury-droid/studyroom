@@ -24,7 +24,7 @@
   const RAW = window.SCHEDULE || { events: [], daily: [] };
   const OWNER = RAW.owner || '명지';
   // 기본 일정(schedule-data.js)은 방 주인(명지)만 써요. 다른 사람은 빈 계획에서 시작해서 자기 계획을 만들어요.
-  function useBase() { const v = store.get('useBase', null); return v === null ? store.get('name', '') === OWNER : !!v; }
+  function useBase() { const v = store.get('useBase', null); return v === null ? String(store.get('name', '')).replace(/\s/g, '').includes(OWNER) : !!v; }
   const S = { get daily() { return useBase() ? (RAW.daily || []) : []; }, get events() { return useBase() ? (RAW.events || []) : []; } };
   const today = () => ymd(new Date());
   const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
@@ -142,7 +142,7 @@
     $('delayBox').hidden = !isToday;
     const restBak = store.get('restBak:' + viewDate, null);
     $('restBtn').hidden = !isToday;
-    $('restBtn').textContent = restBak ? '쉬기 취소' : '오늘은 쉬기';
+    if (!$('restBtn').dataset.armed) $('restBtn').textContent = restBak ? '쉬기 취소' : '오늘은 쉬기';
     const ol = $('blocks'); ol.textContent = '';
     if (!day.blocks.length) ol.append(el('li', 'hint', useBase() ? '이날은 시간표가 없어요. "+ 시간 추가"나 AI 도우미로 만들어 보세요.' : '아직 내 시간표가 없어요. "+ 시간 추가"로 직접 넣거나, AI 도우미의 "이번 주 시간표 새로 짜기"를 눌러 보세요.'));
     const n = nowMin();
@@ -155,8 +155,10 @@
       if (cur) {
         const bar = el('div', 'bt-prog'); const i = el('i'); i.style.width = Math.round((n - s) / Math.max(1, e - s) * 100) + '%'; bar.append(i);
         body.append(el('small', 'bt-now', '지금 · ' + (e - n) + '분 남음'), bar);
-      } else if (past && !b.done) body.append(el('small', 'bt-late', '아직 못 했어요'));
+      } else if (past && !b.done && !b.carried) body.append(el('small', 'bt-late', '아직 못 했어요'));
       if (b.range || b.book) body.append(el('small', 'bt-meta', [bookName(b.book), b.range].filter(Boolean).join(' · ')));
+      if (b.from) body.append(el('small', 'bt-meta', md(b.from) + '에서 밀려 온 일'));
+      if (b.carried && !b.done) { li.classList.add('moved'); body.append(el('small', 'bt-meta', '→ ' + (b.carried === 'memo' ? '할 일 메모' : md(b.carried)) + '로 옮김')); }
       if (b.goal) {
         const row = el('div', 'amt');
         const inp = el('input'); inp.type = 'number'; inp.min = '0'; inp.max = '9999'; inp.inputMode = 'numeric'; inp.value = b.amount ? String(b.amount) : ''; inp.placeholder = '0';
@@ -223,24 +225,111 @@
   $('dayNext').addEventListener('click', () => { viewDate = addDays(viewDate, 1); $('blkForm').hidden = true; renderDay(); });
   $('dayLabel').addEventListener('click', () => { viewDate = today(); renderDay(); });
   $('resetDay').addEventListener('click', () => { store.del('blocks:' + viewDate); store.del('over:' + viewDate); renderDay(); });
-  // 오늘은 쉬기: 못 끝낸 일을 '할 일 메모'로 옮기고 오늘은 쉬는 날로 바꿔요. 다시 누르면 되돌려요.
+
+  // ---------- 밀린 일 자동 분배 ----------
+  // 공부할 수 있는 시간대(하루 중 분). 평일 저녁 19:10~23:00, 토요일 09~12시·13~18시. 일요일·쉬는 날·시험일은 비워 둬요.
+  const WINDOWS = { 0: [], 1: [[1150, 1380]], 2: [[1150, 1380]], 3: [[1150, 1380]], 4: [[1150, 1380]], 5: [[1150, 1380]], 6: [[540, 720], [780, 1080]] };
+  const isRoutine = (b) => /스쿼트|노랭이|출근길|점심/.test(b.task); // 매일 하는 습관은 옮기지 않아요
+  function freeGaps(date, fromMin) {
+    const day = getDay(date);
+    if (day.type === 'r' || day.type === 'e') return [];
+    const busy = day.blocks.map((b) => [toMin(b.start), toMin(b.end)]).sort((a, b) => a[0] - b[0]);
+    const gaps = [];
+    (WINDOWS[P(date).getDay()] || []).forEach(([ws, we]) => {
+      let s = Math.max(ws, fromMin || 0);
+      busy.forEach(([bs, be]) => { if (be <= s || bs >= we) return; if (bs > s) gaps.push([s, Math.min(bs, we)]); s = Math.max(s, be); });
+      if (we > s) gaps.push([s, we]);
+    });
+    return gaps.filter(([a, b]) => b - a >= 20);
+  }
+  // 블록 하나를 startDate부터 빈 시간에 넣어요. 길면 나눠서 넣고, 2주 안에 자리가 없으면 할 일 메모로 보내요.
+  function placeBlock(b, startDate, origin) {
+    const left = b.goal ? Math.max(0, b.goal - (b.amount || 0)) : 0;
+    let dur = Math.max(30, toMin(b.end) - toMin(b.start));
+    if (b.goal && b.amount) dur = Math.max(30, Math.round(dur * left / b.goal));
+    const base = b.task.replace(/^↪\s*/, '').replace(/\s*\(이어서\)$/, '');
+    const where = []; let first = true;
+    for (let i = 0; i < 14 && dur > 0; i++) {
+      const date = addDays(startDate, i);
+      const from = date === today() ? Math.ceil((nowMin() + 5) / 10) * 10 : 0;
+      for (const [gs, ge] of freeGaps(date, from)) {
+        if (dur <= 0) break;
+        const len = Math.min(dur, ge - gs);
+        const day = getDay(date);
+        day.blocks.push(B(hm(gs), hm(gs + len), ('↪ ' + base + (first ? '' : ' (이어서)')).slice(0, 60),
+          { goal: first ? left : 0, unit: b.unit, range: b.range, book: b.book, from: origin }));
+        saveDay(date, day); where.push(date); dur -= len; first = false;
+        if (dur < 15) dur = 0; // 15분도 안 남으면 따로 쪼개지 않아요
+      }
+    }
+    if (dur > 0) {
+      const todos = store.get('todos', []);
+      todos.push({ text: ('[밀림 ' + md(origin) + '] ' + base + (left ? ' (' + left + b.unit + ' 남음)' : '')).slice(0, 80), done: false });
+      store.set('todos', todos); where.push('memo');
+    }
+    return where;
+  }
+  function carryList(list, origin, startDate) {
+    const day = getDay(origin), dates = new Set();
+    list.forEach((b) => {
+      const where = placeBlock(b, startDate, origin);
+      const x = day.blocks.find((y) => y.id === b.id); if (x) x.carried = where[0] || 'memo';
+      where.forEach((w) => dates.add(w));
+    });
+    saveDay(origin, day);
+    return [...dates];
+  }
+  const whereText = (ds) => ds.map((d) => d === 'memo' ? '할 일 메모' : (d === today() ? '오늘' : md(d))).join(', ');
+  // 앱을 열 때 하루 한 번, 지난 7일 중 기록이 있는 날의 못 끝낸 일을 오늘부터 빈 시간에 넣어요.
+  function autoCarry() {
+    const t = today();
+    if (store.get('carryChecked', '') === t) return '';
+    let n = 0; const dates = new Set();
+    for (let i = 7; i >= 1; i--) {
+      const d = addDays(t, -i);
+      if (!store.get('blocks:' + d, null)) continue; // 앱을 쓰기 전 날짜는 건드리지 않아요
+      const due = getDay(d).blocks.filter((b) => !b.done && !b.carried && !isRoutine(b));
+      if (!due.length) continue;
+      carryList(due, d, t).forEach((x) => dates.add(x)); n += due.length;
+    }
+    store.set('carryChecked', t);
+    return n ? '지난 날 못 끝낸 ' + n + '개를 ' + whereText([...dates]) + '에 넣어 뒀어요. 시간표에 ↪ 표시로 보여요.' : '';
+  }
+  $('carryBtn').addEventListener('click', () => {
+    const t = today(), n = nowMin();
+    const due = getDay(t).blocks.filter((b) => !b.done && !b.carried && !isRoutine(b) && toMin(b.end) <= n);
+    if (!due.length) { $('aiMsg').textContent = '지금까지 못 한 일이 없어요. 잘하고 있어요! 🍊'; return; }
+    const ds = carryList(due, t, t);
+    renderDay(); renderTodos();
+    $('aiMsg').textContent = '못 한 ' + due.length + '개를 ' + whereText(ds) + ' 빈 시간에 옮겼어요.';
+  });
+
+  // 오늘은 쉬기: 못 끝낸 일을 내일부터 빈 시간에 나눠 넣고, 오늘은 쉬는 날로 바꿔요. 다시 누르면 되돌려요.
   $('restBtn').addEventListener('click', () => {
     const t = today(), bk = store.get('restBak:' + t, null);
     if (bk) {
       store.set('blocks:' + t, bk.day); store.set('todos', bk.todos); store.del('restBak:' + t);
+      Object.entries(bk.others || {}).forEach(([d, v]) => { if (v) store.set('blocks:' + d, v); else store.del('blocks:' + d); });
       renderDay(); renderTodos(); renderLog(); $('aiMsg').textContent = '쉬기를 취소하고 원래 시간표로 돌렸어요.'; return;
     }
+    const btn = $('restBtn');
+    if (!btn.dataset.armed) { // 실수로 누르지 않게 한 번 더 확인해요
+      btn.dataset.armed = '1'; btn.textContent = '정말 쉴까요? 한 번 더 누르기';
+      setTimeout(() => { delete btn.dataset.armed; renderDay(); }, 4000); return;
+    }
+    delete btn.dataset.armed;
     const d = getDay(t);
     const backup = { day: JSON.parse(JSON.stringify(d)), todos: store.get('todos', []) };
     const keep = d.blocks.filter((b) => b.done || /스쿼트/.test(b.task));
-    const moved = d.blocks.filter((b) => !b.done && !/스쿼트/.test(b.task));
-    const todos = store.get('todos', []);
-    moved.forEach((b) => todos.push({ text: ('[미룸 ' + md(t) + '] ' + b.task + (b.goal ? ' (' + Math.max(0, b.goal - (b.amount || 0)) + b.unit + ' 남음)' : '')).slice(0, 80), done: false }));
-    store.set('todos', todos);
+    const moved = d.blocks.filter((b) => !b.done && !/스쿼트/.test(b.task) && !/출근길|점심/.test(b.task));
+    backup.others = {};
+    for (let i = 1; i <= 14; i++) { const dd = addDays(t, i); backup.others[dd] = store.get('blocks:' + dd, null); }
     saveDay(t, { type: 'r', note: '오늘은 쉬어요 🍊', blocks: keep });
+    const dates = new Set();
+    moved.forEach((b) => placeBlock(b, addDays(t, 1), t).forEach((x) => dates.add(x)));
     store.set('restBak:' + t, backup);
     renderDay(); renderTodos(); renderLog();
-    $('aiMsg').textContent = moved.length ? '오늘은 푹 쉬어요! 못 한 ' + moved.length + '개는 "할 일 메모"에 옮겨 뒀어요. AI 도우미의 "내일부터 7일 다시"를 누르면 나눠서 넣어 줘요.' : '오늘은 푹 쉬어요!';
+    $('aiMsg').textContent = moved.length ? '오늘은 푹 쉬어요! 못 한 ' + moved.length + '개는 ' + whereText([...dates]) + ' 빈 시간에 나눠 넣었어요.' : '오늘은 푹 쉬어요!';
   });
 
   // 밀렸어요: 지금 이후 아직 안 끝낸 블록을 통째로 미뤄요.
@@ -362,7 +451,7 @@
     $('sModel').value = store.get('model', 'claude-sonnet-5-5');
     $('sLife').value = myLife();
     $('sBase').checked = useBase();
-    $('sBaseRow').hidden = !(store.get('name', '') === OWNER || useBase());
+    $('sBaseRow').hidden = false;
     $('usageLine').textContent = usageText();
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
   });
@@ -532,12 +621,13 @@
     renderDay(); renderTodos(); renderUpcoming(); renderLog(); renderBooks(); fillBookSelect();
     const link = $('baseLink'); if (link) link.hidden = !useBase();
   }
-  window.addEventListener('room-joined', () => { viewDate = today(); renderAll(); });
+  window.addEventListener('room-joined', () => { viewDate = today(); const m = autoCarry(); renderAll(); if (m) $('aiMsg').textContent = m; });
+  window.addEventListener('data-synced', () => { $('dayNote').value = store.get('note:' + today(), ''); if ($('blkForm').hidden) renderAll(); });
   renderAll();
   if (store.get('aiBackup', null)) showUndo();
   let dayNow = today();
   setInterval(() => {
-    if (today() !== dayNow) { if (viewDate === dayNow) viewDate = today(); dayNow = today(); $('dayNote').value = store.get('note:' + dayNow, ''); renderUpcoming(); }
+    if (today() !== dayNow) { if (viewDate === dayNow) viewDate = today(); dayNow = today(); const m = autoCarry(); if (m) $('aiMsg').textContent = m; $('dayNote').value = store.get('note:' + dayNow, ''); renderUpcoming(); }
     if ($('blkForm').hidden && !$('blocks').contains(document.activeElement)) renderDay();
     if (logDirty) renderLog();
   }, 30000);

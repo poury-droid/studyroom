@@ -64,7 +64,7 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .top-actions{display:flex;flex-wrap:wrap;gap:8px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
 
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:14px}
 .grid[data-n="1"]{grid-template-columns:minmax(0,820px)}
 .grid[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:600px){.grid[data-n="2"]{grid-template-columns:1fr}}
@@ -240,3 +240,31 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .tile .noCam svg{width:46%;height:auto;max-height:70%}
 .tile .noCam.sleep .m-open{display:none}.tile .noCam.sleep .m-closed{display:inline}
 @media(prefers-reduced-motion:no-preference){.tile .noCam svg{animation:bob 2.6s ease-in-out infinite}}
+
+/* 로그인 */
+.login-box{display:flex;flex-direction:column;align-items:center;gap:6px;margin:18px 0 4px;padding:14px;background:#fffaf4;border-radius:18px}
+.btn.google{display:inline-flex;align-items:center;gap:8px;background:#fff;border-color:#e3d3c3}
+.btn.google .g{font:800 18px Arial,sans-serif;color:#4285f4}
+.login-box .hint{margin:0;text-align:center}
+.sync{margin-left:6px;font-size:13px;color:var(--mute)}
+.blk.moved .bt-task{color:var(--mute);text-decoration:line-through dotted}
+.vol-row{display:flex;align-items:center;gap:8px;margin-top:10px}
+.vol-row input[type=range]{flex:1;min-height:0;padding:0;border:0;background:transparent;accent-color:var(--orange)}
+.vol-row .num{width:2.2em;text-align:right;color:var(--mute)}
+.follow{margin:8px 0 0;display:flex;align-items:center;gap:8px;font-size:14px;color:#3fa883}
+
+/* 큰 화면 유지·크게 보기 */
+.tile{cursor:zoom-in}
+.tile.big{grid-column:1/-1;cursor:zoom-out}
+.tile.me.back video{transform:none}
+/* 작은 채팅창 */
+.chat{padding:12px 14px}
+.chat-h{display:flex;align-items:center;justify-content:space-between;font-size:17px!important;margin-bottom:6px!important}
+.chat-h .chip{min-height:30px;font-size:13px;padding:0 10px}
+.chat-log{max-height:120px;gap:4px}
+.chat-log li{font-size:13px;padding:4px 10px}
+.chat-log .big{font-size:18px}
+.emo{font-size:17px;min-width:36px;min-height:32px;border-radius:10px}
+.chat .todo-add input{min-height:38px}
+.chat .todo-add .btn{min-height:38px;padding:0 14px}
+.chat.folded .chat-log,.chat.folded .emojis,.chat.folded .todo-add{display:none}
