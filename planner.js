@@ -24,6 +24,13 @@
   const RAW = window.SCHEDULE || { events: [], daily: [] };
   const OWNER = RAW.owner || '명지';
   // 기본 일정(schedule-data.js)은 방 주인(명지)만 써요. 다른 사람은 빈 계획에서 시작해서 자기 계획을 만들어요.
+  // 기본 일정(schedule-data.js)이 새 버전이면, 오늘부터의 날짜 중 새로 시간을 정해 둔 날은 예전에 저장한 시간표를 새 계획으로 바꿔요.
+  function applyDataVersion() {
+    const v = RAW.version || ''; if (!v || store.get('dataVer', '') === v) return;
+    const t0 = (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    if (useBase()) (RAW.daily || []).forEach((d) => { if (d.d >= t0 && Array.isArray(d.blocks)) { store.del('blocks:' + d.d); store.del('restBak:' + d.d); } });
+    store.set('dataVer', v);
+  }
   function useBase() { const v = store.get('useBase', null); return v === null ? String(store.get('name', '')).replace(/\s/g, '').includes(OWNER) : !!v; }
   const S = { get daily() { return useBase() ? (RAW.daily || []) : []; }, get events() { return useBase() ? (RAW.events || []) : []; } };
   const today = () => ymd(new Date());
@@ -230,8 +237,29 @@
   // 공부할 수 있는 시간대(하루 중 분). 평일 저녁 19:10~23:00, 토요일 09~12시·13~18시. 일요일·쉬는 날·시험일은 비워 둬요.
   const WINDOWS = { 0: [], 1: [[1150, 1380]], 2: [[1150, 1380]], 3: [[1150, 1380]], 4: [[1150, 1380]], 5: [[1150, 1380]], 6: [[540, 720], [780, 1080]] };
   const isRoutine = (b) => /스쿼트|노랭이|출근길|점심/.test(b.task); // 매일 하는 습관은 옮기지 않아요
-  function freeGaps(date, fromMin) {
+  // 못 한 일은 먼저 '쉬는 날'(일요일·쉬는 날)의 10~12시, 14~17시에 몰아서 해요.
+  // 시험 전날, 노는 날로 정해 둔 날(catchup:false)은 비워 둬요.
+  const CATCH = [[600, 720], [840, 1020]];
+  function isCatchDay(date) {
+    const raw = (S.daily || []).find((x) => x.d === date);
+    if (raw && raw.catchup === false) return false;
+    if (getDay(addDays(date, 1)).type === 'e') return false;
     const day = getDay(date);
+    return day.type === 'r' || (P(date).getDay() === 0 && day.type !== 'e');
+  }
+  function freeGaps(date, fromMin, mode) {
+    const day = getDay(date);
+    if (mode === 'rest') {
+      if (!isCatchDay(date)) return [];
+      const busy = day.blocks.map((b) => [toMin(b.start), toMin(b.end)]).sort((a, b) => a[0] - b[0]);
+      const gaps = [];
+      CATCH.forEach(([ws, we]) => {
+        let s = Math.max(ws, fromMin || 0);
+        busy.forEach(([bs, be]) => { if (be <= s || bs >= we) return; if (bs > s) gaps.push([s, Math.min(bs, we)]); s = Math.max(s, be); });
+        if (we > s) gaps.push([s, we]);
+      });
+      return gaps.filter(([a, b]) => b - a >= 20);
+    }
     if (day.type === 'r' || day.type === 'e') return [];
     const busy = day.blocks.map((b) => [toMin(b.start), toMin(b.end)]).sort((a, b) => a[0] - b[0]);
     const gaps = [];
@@ -249,10 +277,10 @@
     if (b.goal && b.amount) dur = Math.max(30, Math.round(dur * left / b.goal));
     const base = b.task.replace(/^↪\s*/, '').replace(/\s*\(이어서\)$/, '');
     const where = []; let first = true;
-    for (let i = 0; i < 14 && dur > 0; i++) {
+    for (const mode of ['rest', 'normal']) for (let i = 0; i < 14 && dur > 0; i++) { // 쉬는 날 먼저, 자리가 없으면 평일 빈 시간
       const date = addDays(startDate, i);
       const from = date === today() ? Math.ceil((nowMin() + 5) / 10) * 10 : 0;
-      for (const [gs, ge] of freeGaps(date, from)) {
+      for (const [gs, ge] of freeGaps(date, from, mode)) {
         if (dur <= 0) break;
         const len = Math.min(dur, ge - gs);
         const day = getDay(date);
@@ -293,7 +321,7 @@
       carryList(due, d, t).forEach((x) => dates.add(x)); n += due.length;
     }
     store.set('carryChecked', t);
-    return n ? '지난 날 못 끝낸 ' + n + '개를 ' + whereText([...dates]) + '에 넣어 뒀어요. 시간표에 ↪ 표시로 보여요.' : '';
+    return n ? '지난 날 못 끝낸 ' + n + '개를 ' + whereText([...dates]) + '(쉬는 날 먼저)에 넣어 뒀어요. 시간표에 ↪ 표시로 보여요.' : '';
   }
   $('carryBtn').addEventListener('click', () => {
     const t = today(), n = nowMin();
@@ -301,7 +329,7 @@
     if (!due.length) { $('aiMsg').textContent = '지금까지 못 한 일이 없어요. 잘하고 있어요! 🍊'; return; }
     const ds = carryList(due, t, t);
     renderDay(); renderTodos();
-    $('aiMsg').textContent = '못 한 ' + due.length + '개를 ' + whereText(ds) + ' 빈 시간에 옮겼어요.';
+    $('aiMsg').textContent = '못 한 ' + due.length + '개를 ' + whereText(ds) + '에 옮겼어요. 쉬는 날 오전·오후에 먼저 넣어요.';
   });
 
   // 오늘은 쉬기: 못 끝낸 일을 내일부터 빈 시간에 나눠 넣고, 오늘은 쉬는 날로 바꿔요. 다시 누르면 되돌려요.
@@ -447,7 +475,12 @@
   const dlg = $('settings');
   $('openSettings').addEventListener('click', () => {
     $('sTitle').value = (window.studyRoom && window.studyRoom.title()) || '';
-    $('sKey').value = store.get('apiKey', '');
+    $('sKey').value = keyGet('apiKey');
+    $('sGemKey').value = keyGet('gemKey');
+    $('sApprove').checked = store.get('approveJoin', true);
+    $('sRemember').checked = store.get('rememberKeys', true);
+    $('sProvider').value = provider();
+    showProviderBox();
     $('sModel').value = store.get('model', 'claude-sonnet-5-5');
     $('sLife').value = myLife();
     $('sBase').checked = useBase();
@@ -457,7 +490,11 @@
   });
   $('setForm').addEventListener('submit', (e) => {
     if (!(e.submitter && e.submitter.value === 'save')) return;
-    store.set('apiKey', str($('sKey').value, 300));
+    store.set('approveJoin', $('sApprove').checked);
+    store.set('rememberKeys', $('sRemember').checked);
+    keySet('apiKey', str($('sKey').value, 300));
+    keySet('gemKey', str($('sGemKey').value, 200));
+    store.set('provider', $('sProvider').value);
     store.set('model', $('sModel').value);
     store.set('useBase', $('sBase').checked);
     store.set('life', str($('sLife').value, 800));
@@ -479,6 +516,54 @@
   function usageText() {
     const cur = store.get('usage:' + today().slice(0, 7), { calls: 0, usd: 0 });
     return '이번 달 AI 사용: ' + cur.calls + '번 · 약 $' + cur.usd.toFixed(2) + ' (약 ' + Math.round(cur.usd * 1450).toLocaleString() + '원, 추정치)';
+  }
+
+  // ---------- API 키 보관: '기억하기'를 끄면 창을 닫을 때 지워지는 곳(sessionStorage)에만 둬요 ----------
+  function keyGet(k) {
+    const v = store.get(k, ''); if (v) return v;
+    try { return JSON.parse(sessionStorage.getItem('sr:' + k) || '""') || ''; } catch (e) { return ''; }
+  }
+  function keySet(k, v) {
+    if (store.get('rememberKeys', true)) { store.set(k, v); try { sessionStorage.removeItem('sr:' + k); } catch (e) {} }
+    else { store.del(k); try { if (v) sessionStorage.setItem('sr:' + k, JSON.stringify(v)); else sessionStorage.removeItem('sr:' + k); } catch (e) {} }
+  }
+
+  // ---------- AI 제공자 (Gemini 무료 등급 / Claude) ----------
+  const provider = () => store.get('provider', '') || (keyGet('apiKey') && !keyGet('gemKey') ? 'claude' : 'gemini');
+  function showProviderBox() { const g = $('sProvider').value === 'gemini'; $('gemBox').hidden = !g; $('claudeBox').hidden = g; }
+  $('sProvider').addEventListener('change', showProviderBox);
+  // Gemini 모델 이름은 자주 바뀌어서, 내 키로 쓸 수 있는 모델 목록에서 최신 Flash 모델을 골라요.
+  async function pickGeminiModel(key) {
+    const cached = store.get('gemModel', ''); if (cached) return cached;
+    let pick = 'gemini-flash-latest';
+    try {
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+      if (r.ok) {
+        const j = await r.json();
+        const ver = (n) => { const m = /gemini-(\d+(?:\.\d+)?)/.exec(n); return m ? parseFloat(m[1]) : 0; };
+        const cands = (j.models || []).map((m) => ({ id: String(m.name || '').replace(/^models\//, ''), ok: (m.supportedGenerationMethods || []).includes('generateContent') }))
+          .filter((m) => m.ok && /^gemini-[\d.]+-flash/.test(m.id) && !/image|tts|audio|live|embed|thinking|exp/.test(m.id));
+        cands.sort((a, b) => (ver(b.id) - ver(a.id)) || ((/lite/.test(a.id) ? 1 : 0) - (/lite/.test(b.id) ? 1 : 0)) || ((/preview/.test(a.id) ? 1 : 0) - (/preview/.test(b.id) ? 1 : 0)));
+        if (cands.length) pick = cands[0].id;
+      }
+    } catch (e) {}
+    store.set('gemModel', pick);
+    return pick;
+  }
+  const SYSTEM = '너는 한국 취업·시험 준비생의 일정·공부 계획 비서야. 생활 패턴과 시험 일정을 지키면서 현실적인 시간 단위 계획을 짜고, 요청한 JSON 형식만 출력해.';
+  async function callGemini(key, prompt) {
+    const model = await pickGeminiModel(key);
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192, temperature: 0.4 } })
+    });
+    if (!res.ok) {
+      if (res.status === 404) store.del('gemModel'); // 모델이 없어졌으면 다음에 다시 골라요
+      const m = { 400: 'Gemini API 키를 확인해 주세요.', 403: 'Gemini API 키를 확인해 주세요.', 404: 'Gemini 모델을 새로 고를게요. 한 번 더 보내 주세요.', 429: 'Gemini 무료 사용 한도를 넘었어요. 잠시 뒤나 내일 다시 써 주세요.', 503: 'Gemini가 바빠요. 잠시 뒤 다시 보내 주세요.' };
+      throw new Error(m[res.status] || ('요청 실패 (' + res.status + ')'));
+    }
+    const data = await res.json();
+    return ((data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || []).map((x) => x.text || '').join('\n');
   }
 
   // ---------- AI 일정 도우미 ----------
@@ -586,29 +671,32 @@
     $('aiMsg').append(b);
   }
   async function askAI(request) {
-    const key = store.get('apiKey', '');
-    if (!key) { $('aiMsg').textContent = '먼저 설정에서 Claude API 키를 넣어 주세요.'; $('openSettings').click(); return; }
+    const prov = provider();
+    const key = prov === 'gemini' ? keyGet('gemKey') : keyGet('apiKey');
+    if (!key) { $('aiMsg').textContent = prov === 'gemini' ? '먼저 설정에서 Gemini API 키를 넣어 주세요(무료로 받을 수 있어요).' : '먼저 설정에서 Claude API 키를 넣어 주세요.'; $('openSettings').click(); return; }
     if (!myLife()) { $('aiMsg').textContent = '먼저 설정의 "내 생활 패턴"에 공부할 수 있는 시간, 일하는 시간, 쉬는 날, 준비하는 시험을 적어 주세요.'; $('openSettings').click(); return; }
     const btn = $('aiBtn'); btn.disabled = true; btn.textContent = '귤귤이가 시간표 짜는 중…'; $('aiMsg').textContent = '';
     try {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({
-          model: store.get('model', 'claude-sonnet-5-5'), max_tokens: 6000,
-          system: '너는 한국 취업·시험 준비생의 일정·공부 계획 비서야. 생활 패턴과 시험 일정을 지키면서 현실적인 시간 단위 계획을 짜고, 요청한 JSON 형식만 출력해.',
-          messages: [{ role: 'user', content: buildPrompt(request) }]
-        })
-      });
-      if (!res.ok) {
-        const m = { 401: 'API 키가 맞지 않아요. 설정에서 다시 확인해 주세요.', 403: '이 API 키로는 사용할 수 없어요.', 429: '요청이 많아요. 잠시 뒤 다시 보내 주세요.', 529: 'Claude가 바빠요. 잠시 뒤 다시 보내 주세요.' };
-        throw new Error(m[res.status] || ('요청 실패 (' + res.status + ')'));
+      let text = '', cost = '';
+      if (prov === 'gemini') {
+        text = await callGemini(key, buildPrompt(request)); cost = 'Gemini 무료 등급';
+      } else {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+          body: JSON.stringify({ model: store.get('model', 'claude-sonnet-5-5'), max_tokens: 6000, system: SYSTEM, messages: [{ role: 'user', content: buildPrompt(request) }] })
+        });
+        if (!res.ok) {
+          const m = { 401: 'API 키가 맞지 않아요. 설정에서 다시 확인해 주세요.', 403: '이 API 키로는 사용할 수 없어요.', 429: '요청이 많아요. 잠시 뒤 다시 보내 주세요.', 529: 'Claude가 바빠요. 잠시 뒤 다시 보내 주세요.' };
+          throw new Error(m[res.status] || ('요청 실패 (' + res.status + ')'));
+        }
+        const data = await res.json();
+        const usd = addUsage(store.get('model', 'claude-sonnet-5-5'), data.usage);
+        text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+        cost = '이번 요청 약 ' + Math.max(1, Math.round(usd * 1450)) + '원';
       }
-      const data = await res.json();
-      const usd = addUsage(store.get('model', 'claude-sonnet-5-5'), data.usage);
-      const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
       try { draft = parseDraft(text); } catch (e) { throw new Error('AI 답을 시간표로 읽지 못했어요. 한 번 더 보내 주세요.'); }
-      renderDraft(); $('aiMsg').textContent = '미리보기를 확인하고 마음에 들면 "이대로 바꾸기"를 눌러요. (이번 요청 약 ' + Math.max(1, Math.round(usd * 1450)) + '원)';
+      renderDraft(); $('aiMsg').textContent = '미리보기를 확인하고 마음에 들면 "이대로 바꾸기"를 눌러요. (' + cost + ')';
     } catch (e) {
       $('aiMsg').textContent = e && e.message && !/fetch/i.test(e.message) ? e.message : '인터넷 연결을 확인해 주세요.';
     } finally { btn.disabled = false; btn.textContent = 'AI에게 보내기'; }
@@ -621,7 +709,7 @@
     renderDay(); renderTodos(); renderUpcoming(); renderLog(); renderBooks(); fillBookSelect();
     const link = $('baseLink'); if (link) link.hidden = !useBase();
   }
-  window.addEventListener('room-joined', () => { viewDate = today(); const m = autoCarry(); renderAll(); if (m) $('aiMsg').textContent = m; });
+  window.addEventListener('room-joined', () => { viewDate = today(); applyDataVersion(); const m = autoCarry(); renderAll(); if (m) $('aiMsg').textContent = m; });
   window.addEventListener('data-synced', () => { $('dayNote').value = store.get('note:' + today(), ''); if ($('blkForm').hidden) renderAll(); });
   renderAll();
   if (store.get('aiBackup', null)) showUndo();

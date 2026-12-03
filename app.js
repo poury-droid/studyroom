@@ -26,6 +26,7 @@
   const params = new URLSearchParams(location.search);
   $('jName').value = store.get('name', '');
   $('jRoom').value = ''; // 링크로 들어와도 방 코드는 직접 입력해요
+  $('jFacing').value = store.get('facing', 'user') === 'environment' ? 'environment' : 'user';
   if (params.get('room')) history.replaceState(null, '', location.pathname); // 초대 링크로 들어와도 주소창에서 방 코드를 지워요
   $('jRoomShow').addEventListener('click', () => {
     const show = $('jRoom').type === 'password';
@@ -35,6 +36,7 @@
 
   let me = { name: '', room: '' };
   let camOn = false, hasCam = false;
+  let facing = store.get('facing', 'user') === 'environment' ? 'environment' : 'user';
   let roomTitle = '명지의 공부방';
   function applyTitle(t) {
     t = String(t || '').trim().slice(0, 30) || '명지의 공부방';
@@ -47,13 +49,14 @@
   const conns = {};      // 방장: 참가자별 데이터 연결 / 참가자: 방장 연결 하나
   const calls = {};      // 영상 연결
   let members = {};      // peerId -> {name, status, timer, cam}
-  let hostConn = null;
+  let hostConn = null, ended = false;
 
   $('joinForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('jName').value.trim().slice(0, 20);
     const room = $('jRoom').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
     if (!name || !room) { $('jMsg').textContent = '이름과 방 코드(영문·숫자)를 적어 주세요.'; return; }
+    if (room.length < 6) { $('jMsg').textContent = '방 코드는 남이 맞히기 어렵게 영문·숫자 6자 이상으로 정해 주세요. (예: mj2026study)'; return; }
     if (typeof Peer === 'undefined') { $('jMsg').textContent = '화상 연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
     me = { name, room };
     unlockAudio();
@@ -61,6 +64,7 @@
     applyTitle($('jTitle').value.trim() || store.get('title:' + room, '') || '명지의 공부방');
     window.dispatchEvent(new CustomEvent('room-joined', { detail: { name } }));
     $('jMsg').textContent = '카메라 준비 중…';
+    facing = $('jFacing').value === 'environment' ? 'environment' : 'user'; store.set('facing', facing);
     localStream = await getStream($('jCam').checked);
     $('join').hidden = true; $('room').hidden = false;
     history.replaceState(null, '', location.pathname);
@@ -73,6 +77,8 @@
 
   // 화질: 가능하면 1280×720, 초당 24장. 노트·책 글씨가 잘 보이도록 선명도 우선.
   const VIDEO_HQ = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
+  const isPhone = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  const camOpts = () => Object.assign({}, VIDEO_HQ, { facingMode: { ideal: facing } }); // 기본은 전면(내 얼굴)
   function tuneSenders(pc) {
     if (!pc || !pc.getSenders) return;
     pc.getSenders().forEach((s) => {
@@ -93,7 +99,7 @@
     return '카메라를 켜지 못했어요. "카메라 켜기"를 눌러 다시 시도해 주세요.';
   }
   async function openCam() { // 고화질 → 기본 화질 순서로 시도
-    try { return await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ }); }
+    try { return await navigator.mediaDevices.getUserMedia({ video: camOpts() }); }
     catch (e) { try { return await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e2) { camFail = camErrText(e2); return null; } }
   }
   function watchCam(t) {
@@ -109,7 +115,7 @@
     let stream = null; camFail = '';
     if (withCam && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_HQ, audio: { echoCancellation: true, noiseSuppression: true } });
+        stream = await navigator.mediaDevices.getUserMedia({ video: camOpts(), audio: { echoCancellation: true, noiseSuppression: true } });
       } catch (e) {
         stream = await openCam(); if (!stream) camFail = camFail || camErrText(e);
       }
@@ -202,8 +208,15 @@
   function removeTile(key) { const t = tiles[key]; if (t) { t.box.remove(); delete tiles[key]; } }
 
   // ---------- PeerJS 연결 ----------
-  function startPeer() {
-    hostId = 'mj-studyroom-' + me.room;
+  // 방 코드를 그대로 쓰지 않고 바꿔서(SHA-256) 중계 서버에도 방 코드가 드러나지 않게 해요.
+  async function roomId(code) {
+    try {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('mj-studyroom:' + code));
+      return 'mjsr-' + Array.from(new Uint8Array(buf)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'mjsr-' + h.toString(16) + code.length; }
+  }
+  async function startPeer() {
+    hostId = await roomId(me.room);
     const p = new Peer(hostId, { debug: 1 });
     p.on('open', () => { peer = p; isHost = true; onPeerReady(); });
     p.on('error', (err) => {
@@ -218,7 +231,7 @@
       hostConn = p.connect(hostId, { reliable: true, metadata: { name: me.name } });
       hostConn.on('open', () => { hostConn.send({ t: 'hello', info: myInfo() }); });
       hostConn.on('data', onGuestData);
-      hostConn.on('close', () => { $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.'; });
+      hostConn.on('close', () => { if (!ended) $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.'; });
     });
     p.on('error', showNet);
   }
@@ -226,14 +239,24 @@
     $('roomInfo').textContent = isHost ? '내가 방장' : '참가 중';
     members[peer.id] = myInfo();
     peer.on('call', (call) => {
-      call.answer(outStream());
-      wireCall(call);
+      // 허락받고 들어온 사람(참가자 목록에 있는 사람)의 영상 연결만 받아요.
+      let tries = 0;
+      const check = () => {
+        if (members[call.peer] || (!isHost && call.peer === hostId)) { call.answer(outStream()); wireCall(call); }
+        else if (++tries < 10) setTimeout(check, 500);
+        else { try { call.close(); } catch (e) {} }
+      };
+      check();
     });
     if (isHost) {
       peer.on('connection', (conn) => {
-        conns[conn.peer] = conn;
         conn.on('data', (msg) => onHostData(conn, msg));
-        conn.on('close', () => { const nm = members[conn.peer] && members[conn.peer].name; delete conns[conn.peer]; delete members[conn.peer]; dropPeer(conn.peer); broadcast(); if (nm) sysChat(nm + '님이 나갔어요'); });
+        conn.on('close', () => {
+          removeKnock(conn.peer);
+          const nm = members[conn.peer] && members[conn.peer].name;
+          delete conns[conn.peer]; delete members[conn.peer]; approved.delete(conn.peer); dropPeer(conn.peer); broadcast();
+          if (nm) sysChat(nm + '님이 나갔어요');
+        });
       });
     }
     peer.on('disconnected', () => { $('netMsg').textContent = '중계 서버와 연결이 잠깐 끊겼어요. 다시 연결하는 중…'; try { peer.reconnect(); } catch (e) {} });
@@ -256,26 +279,59 @@
   function dropPeer(id) { if (calls[id]) { try { calls[id].close(); } catch (e) {} delete calls[id]; } removeTile(id); }
 
   // 방장
+  // ---------- 방장: 입장 허락·내보내기·도배 막기 ----------
+  const approved = new Set();
+  const rate = {};
+  function tooFast(id) { // 5초에 메시지 8개 넘게 보내면 잠깐 무시해요
+    const now = Date.now(); const r = rate[id] = (rate[id] || []).filter((t) => now - t < 5000); r.push(now); return r.length > 8;
+  }
+  function admit(conn, info) {
+    approved.add(conn.peer); conns[conn.peer] = conn;
+    members[conn.peer] = info;
+    broadcast();
+    conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) });
+    sysChat(info.name + '님이 들어왔어요');
+    window.studyMusic.late().forEach((m) => conn.send(m));
+  }
+  function removeKnock(id) { const k = document.querySelector('.knock[data-id="' + CSS.escape(id) + '"]'); if (k) k.remove(); if (!$('knocks').children.length) $('knocks').hidden = true; }
+  function knock(conn, info) {
+    if (!store.get('approveJoin', true)) { admit(conn, info); return; }
+    conn.send({ t: 'wait' });
+    const box = el('div', 'knock'); box.dataset.id = conn.peer;
+    box.append(el('span', null, '🔔 ' + info.name + '님이 들어오려고 해요'));
+    const ok = el('button', 'chip on', '들어오게 하기'); ok.type = 'button';
+    const no = el('button', 'chip', '거절'); no.type = 'button';
+    ok.addEventListener('click', () => { removeKnock(conn.peer); if (conn.open) admit(conn, info); });
+    no.addEventListener('click', () => { removeKnock(conn.peer); try { conn.send({ t: 'denied' }); } catch (e) {} setTimeout(() => { try { conn.close(); } catch (e) {} }, 500); });
+    box.append(ok, no); $('knocks').append(box); $('knocks').hidden = false;
+    chime(true);
+  }
+  function kick(id) {
+    const c = conns[id]; const nm = members[id] && members[id].name;
+    try { if (c) c.send({ t: 'kicked' }); } catch (e) {}
+    setTimeout(() => { try { if (c) c.close(); } catch (e) {} }, 300);
+    delete conns[id]; delete members[id]; approved.delete(id); dropPeer(id); broadcast();
+    if (nm) sysChat(nm + '님을 방장이 내보냈어요');
+  }
   function onHostData(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello') { if (!approved.has(conn.peer) && !document.querySelector('.knock[data-id="' + CSS.escape(conn.peer) + '"]')) knock(conn, cleanInfo(msg.info)); return; }
+    if (!approved.has(conn.peer)) return; // 허락받기 전에는 아무것도 못 보내요
+    if (tooFast(conn.peer)) return;
     if (msg.t === 'chat') {
-      const out = Object.assign(cleanChat(msg), { t: 'chat', from: conn.peer, sys: false });
+      const out = Object.assign(cleanChat(msg), { t: 'chat', from: conn.peer, sys: false, name: (members[conn.peer] || {}).name || '참가자' });
       Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
       addChat(out); return;
     }
     if (msg.t === 'music' || msg.t === 'msync' || msg.t === 'mstop') {
-      const out = msg.t === 'music' ? { t: 'music', url: String(msg.url || '').slice(0, 300), by: String(msg.by || '').slice(0, 20) }
-        : msg.t === 'mstop' ? { t: 'mstop', by: String(msg.by || '').slice(0, 20) }
+      const out = msg.t === 'music' ? { t: 'music', url: String(msg.url || '').slice(0, 300), by: (members[conn.peer] || {}).name || '' }
+        : msg.t === 'mstop' ? { t: 'mstop', by: (members[conn.peer] || {}).name || '' }
         : { t: 'msync', state: msg.state === 'pause' ? 'pause' : 'play', pos: +msg.pos || 0, vid: String(msg.vid || '').slice(0, 64), at: +msg.at || Date.now() };
       Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
       if (out.t === 'music') window.studyMusic.showShared(out); else if (out.t === 'msync') window.studyMusic.onSync(out); else window.studyMusic.onStop(out);
       return;
     }
-    if (msg.t === 'hello' || msg.t === 'status') {
-      members[conn.peer] = cleanInfo(msg.info);
-      if (msg.t === 'hello') { conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) }); sysChat(members[conn.peer].name + '님이 들어왔어요'); window.studyMusic.late().forEach((m) => conn.send(m)); }
-      broadcast();
-    }
+    if (msg.t === 'status') { members[conn.peer] = cleanInfo(msg.info); broadcast(); }
   }
   function broadcast() {
     members[peer.id] = myInfo();
@@ -287,7 +343,15 @@
     if (!msg || typeof msg !== 'object') return;
     if (typeof msg.title === 'string') applyTitle(msg.title);
     if (msg.t === 'chat') { addChat(msg); return; }
+    if (msg.t === 'wait') { $('netMsg').textContent = '방장이 입장을 허락하기를 기다리는 중이에요… 🔔'; return; }
+    if (msg.t === 'denied' || msg.t === 'kicked') {
+      ended = true;
+      $('netMsg').textContent = msg.t === 'denied' ? '방장이 입장을 허락하지 않았어요.' : '방장이 방에서 내보냈어요.';
+      try { peer.destroy(); } catch (e) {} Object.keys(tiles).forEach((k) => { if (k !== 'me') removeTile(k); });
+      return;
+    }
     if (msg.t === 'welcome') {
+      $('netMsg').textContent = '';
       if (Array.isArray(msg.chat)) msg.chat.slice(-30).forEach((x) => addChat(x, true));
       setMembers(msg.members);
       // 새로 들어온 사람이 기존 참가자 모두에게 영상 연결을 걸어요.
@@ -316,6 +380,8 @@
       cam: i.cam !== false,
       avatar: AVATAR_KEYS.includes(i.avatar) ? i.avatar : 'gyul',
       mic: !!i.mic,
+      away: Math.max(0, Math.min(864e5, +i.away || 0)),
+      awayAt: Date.now(),
       sharing: !!i.sharing,
       timer: { mode: t.mode === 'watch' ? 'watch' : 'pomo', phase: t.phase === 'break' ? 'break' : 'focus', running: !!t.running, endAt: +t.endAt || 0, remain: +t.remain || 0, startAt: +t.startAt || 0, acc: +t.acc || 0 }
     };
@@ -353,6 +419,14 @@
       t.box.classList.toggle('focus', m.timer.running && m.timer.phase === 'focus');
       t.box.classList.toggle('rest', m.timer.running && m.timer.phase === 'break');
       t.noCam.classList.toggle('sleep', m.timer.phase === 'break');
+      if (isHost && key !== 'me' && !t.kick) {
+        t.kick = el('button', 'kick', '내보내기'); t.kick.type = 'button';
+        t.kick.addEventListener('click', (ev) => { ev.stopPropagation(); if (t.kick.dataset.sure) kick(id); else { t.kick.dataset.sure = '1'; t.kick.textContent = '정말 내보낼까요?'; setTimeout(() => { delete t.kick.dataset.sure; t.kick.textContent = '내보내기'; }, 3000); } });
+        t.box.append(t.kick);
+      }
+      const awayMs = key === 'me' ? (awaySince ? Date.now() - awaySince : 0) : (m.away ? m.away + (Date.now() - (m.awayAt || Date.now())) : 0);
+      t.box.classList.toggle('away', awayMs > 0);
+      if (awayMs > 0) t.st.textContent = '👀 딴짓 중 · ' + Math.max(1, Math.round(awayMs / 60000)) + '분째';
     });
     const n = Object.keys(tiles).length;
     $('grid').dataset.n = String(Math.min(n, 3));
@@ -401,9 +475,13 @@
 
 
   // ---------- 카메라 전환 (전면 ↔ 후면) ----------
-  let facing = 'user';
+  // facing은 맨 위에서 정해요(입장 화면에서 고른 전면/후면)
   async function updateFlipBtn() {
-    try { const ds = await navigator.mediaDevices.enumerateDevices(); $('flipBtn').hidden = !hasCam || ds.filter((d) => d.kind === 'videoinput').length < 2; } catch (e) { $('flipBtn').hidden = true; }
+    let many = false;
+    try { const ds = await navigator.mediaDevices.enumerateDevices(); many = ds.filter((d) => d.kind === 'videoinput').length >= 2; } catch (e) {}
+    $('flipBtn').hidden = !hasCam || !(many || isPhone);
+    $('flipBtn').textContent = facing === 'user' ? '후면 카메라로' : '전면 카메라로';
+    const t = tiles.me; if (t) t.box.classList.toggle('back', facing === 'environment');
   }
   $('flipBtn').addEventListener('click', async () => {
     if (!hasCam) return;
@@ -418,7 +496,7 @@
       if (!screenTrack) sendVideoTrack(nt);
       facing = next;
       const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
-      $('flipBtn').textContent = facing === 'user' ? '후면 카메라' : '전면 카메라';
+      $('flipBtn').textContent = facing === 'user' ? '후면 카메라로' : '전면 카메라로'; store.set('facing', facing);
     } catch (e) { $('netMsg').textContent = '카메라를 바꾸지 못했어요.'; }
   });
 
@@ -493,9 +571,9 @@
     const old = localStream.getVideoTracks()[0];
     if (old) { localStream.removeTrack(old); try { old.stop(); } catch (e) {} }
     localStream.addTrack(nt); watchCam(nt);
-    hasCam = true; camOn = true; facing = 'user';
+    hasCam = true; camOn = true;
     if (!screenTrack) sendVideoTrack(nt);
-    const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.remove('back'); }
+    const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
     $('camBtn').textContent = '카메라 끄기'; $('netMsg').textContent = '';
     updateFlipBtn(); sendStatus(); renderMembers();
   }
@@ -520,6 +598,25 @@
     setTimeout(() => { $('copyLink').textContent = '초대 링크 복사'; }, 1800);
   });
 
+
+  // ---------- 딴짓 감시: 집중 시간에 공부방 화면을 떠나면 모두에게 '딴짓 중'으로 보여요 ----------
+  let awaySince = 0;
+  $('watchAway').checked = store.get('watchAway', true);
+  $('watchAway').addEventListener('change', () => store.set('watchAway', $('watchAway').checked));
+  const watching = () => store.get('watchAway', true) && tm.running && (tm.mode === 'watch' || tm.phase === 'focus');
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (peer && watching()) { awaySince = Date.now(); sendStatus(); }
+    } else if (awaySince) {
+      const mins = Math.max(1, Math.round((Date.now() - awaySince) / 60000));
+      const k = 'away:' + todayKey(); store.set(k, (store.get(k, 0) || 0) + (Date.now() - awaySince) / 1000);
+      awaySince = 0; sendStatus(); renderMembers(); renderTotals();
+      $('netMsg').textContent = '👀 집중 시간에 ' + mins + '분 동안 공부방을 떠나 있었어요. 그 시간은 집중 시간에서 빠져요. 다시 집중! 🍊';
+      chime(false);
+      if (peer) sendChat(me.name + '님이 ' + mins + '분 딴짓하고 돌아왔어요 👀', false);
+    }
+  });
+
   // ---------- 타이머 ----------
   const T = store.get('timer', null) || {};
   const tm = {
@@ -532,7 +629,7 @@
   let lastTick = Date.now();
 
   function myInfo() {
-    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar, mic: micOn,
+    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0,
       timer: { mode: tm.mode, phase: tm.phase, running: tm.running, endAt: tm.endAt, remain: tm.remain, startAt: tm.startAt, acc: tm.acc } };
   }
   function saveTimerPrefs() { store.set('timer', { mode: tm.mode, focusMin: tm.focusMin, breakMin: tm.breakMin }); }
@@ -546,6 +643,7 @@
     const m = Math.floor(sec / 60);
     $('total').textContent = m >= 60 ? Math.floor(m / 60) + '시간 ' + (m % 60) + '분' : m + '분';
     $('pomoCount').textContent = store.get('pomo:' + todayKey(), 0) || 0;
+    const aw = Math.round((store.get('away:' + todayKey(), 0) || 0) / 60); $('awayTotal').textContent = aw ? ' · 딴짓 ' + aw + '분' : '';
   }
   function currentSec() {
     if (tm.mode === 'watch') return tm.acc + (tm.running ? (Date.now() - tm.startAt) / 1000 : 0);
@@ -618,7 +716,7 @@
 
   setInterval(() => {
     const now = Date.now();
-    if (tm.running && (tm.mode === 'watch' || tm.phase === 'focus')) addFocus((now - lastTick) / 1000);
+    if (tm.running && (tm.mode === 'watch' || tm.phase === 'focus') && !document.hidden) addFocus((now - lastTick) / 1000);
     lastTick = now;
     if (tm.running && tm.mode === 'pomo' && tm.endAt <= now) nextPhase(true);
     renderTimer(); renderMembers();

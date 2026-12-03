@@ -268,3 +268,16 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .chat .todo-add input{min-height:38px}
 .chat .todo-add .btn{min-height:38px;padding:0 14px}
 .chat.folded .chat-log,.chat.folded .emojis,.chat.folded .todo-add{display:none}
+
+.tile.away{border-color:var(--red)!important;box-shadow:0 0 0 3px rgba(239,111,108,.35)}
+.tile.away .st{color:var(--red);font-weight:700}
+.watch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin-top:8px;justify-content:center}
+.watch input{width:18px;height:18px;min-height:0;accent-color:var(--orange)}
+.facing{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;font-size:15px}.facing select{flex:1;font:16px "Gowun Dodum",sans-serif;min-height:40px;border:2px solid var(--line);border-radius:12px;background:#fffdf9;color:var(--ink);padding:0 8px}
+
+/* 입장 허락·내보내기 */
+.knocks{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.knock{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;background:#fff3e6;border:2px solid var(--orange);border-radius:16px;font-size:15px}
+.knock span{flex:1;min-width:160px}
+.tile .kick{position:absolute;top:10px;right:10px;min-height:32px;padding:0 10px;border:0;border-radius:99px;background:rgba(255,255,255,.92);color:var(--red);font:13px Jua,sans-serif;cursor:pointer;opacity:.85}
+.settings label.row small{display:inline}

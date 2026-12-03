@@ -2,11 +2,13 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://0.peerjs.com wss://0.peerjs.com https://api.anthropic.com https://generativelanguage.googleapis.com https://www.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>명지의 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=26">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -42,12 +44,13 @@
     <form id="joinForm">
       <label>이름<input id="jName" maxlength="20" placeholder="예: 명지" required></label>
       <label>공부방 이름 <small class="hint">(방장이 정해요)</small><input id="jTitle" maxlength="30" placeholder="예: 명지의 공부방"></label>
-      <label>방 코드 <small class="hint">비밀번호처럼 친구에게만 알려줘요</small>
+      <label>방 코드 <small class="hint">영문·숫자 6자 이상, 비밀번호처럼 친구에게만 알려줘요</small>
         <span class="pw"><input id="jRoom" type="password" maxlength="24" placeholder="영문·숫자로 정해요" autocomplete="off" required><button type="button" class="chip" id="jRoomShow" aria-label="방 코드 보기">보기</button></span></label>
       <fieldset class="avatar-pick"><legend>내 캐릭터 <small class="hint">카메라를 끄면 이 친구가 대신 앉아 있어요</small></legend>
         <div id="avatarPick" class="avatars" role="radiogroup"></div>
       </fieldset>
       <label class="row"><input type="checkbox" id="jCam" checked> 카메라 켜고 들어가기</label>
+      <label class="facing">휴대폰 카메라 <select id="jFacing"><option value="user">전면 (내 얼굴)</option><option value="environment">후면 (책상·노트)</option></select></label>
       <button type="submit" class="btn primary">입장하기</button>
       <p class="hint" id="jMsg"></p>
     </form>
@@ -81,7 +84,7 @@
       <button class="btn" id="copyLink">초대 링크 복사</button>
       <button class="btn" id="openSettings">설정</button>
       <button class="btn" id="camBtn">카메라 끄기</button>
-      <button class="btn" id="flipBtn" hidden>후면 카메라</button>
+      <button class="btn" id="flipBtn" hidden>후면 카메라로</button>
       <button class="btn" id="micBtn">마이크 켜기</button>
       <button class="btn" id="shareBtn" hidden>화면 공유</button>
       <button class="btn danger" id="leaveBtn">나가기</button>
@@ -91,6 +94,7 @@
   <div class="layout">
     <section class="videos" aria-label="참가자 화면">
       <div id="grid" class="grid"></div>
+      <div id="knocks" class="knocks" hidden></div>
       <p class="hint" id="netMsg"></p>
       <section class="panel chat" id="chatBox">
         <h2 class="chat-h">채팅 <button class="chip" id="chatToggle" type="button">접기</button></h2>
@@ -125,7 +129,8 @@
           <button class="btn" id="skipBtn">건너뛰기</button>
         </div>
         <label class="statusIn">지금 하는 공부<input id="statusIn" maxlength="30" placeholder="예: NCS 수리"></label>
-        <p class="today-total">오늘 집중 <b class="num" id="total">0분</b> · 뽀모도로 <b class="num" id="pomoCount">0</b>회</p>
+        <p class="today-total">오늘 집중 <b class="num" id="total">0분</b> · 뽀모도로 <b class="num" id="pomoCount">0</b>회<span id="awayTotal"></span></p>
+        <label class="row watch"><input type="checkbox" id="watchAway"> 딴짓 감시 (집중 중 다른 앱·탭으로 가면 모두에게 알려요)</label>
       </section>
 
       <!-- 음악 -->
@@ -245,21 +250,26 @@
   <form method="dialog" id="setForm">
     <h2>설정</h2>
     <label>공부방 이름 <small class="hint">방장이 바꾸면 모두에게 바뀌어요</small><input id="sTitle" maxlength="30"></label>
-    <label>Claude API 키 <small class="hint">AI 계획에 써요. 이 기기에만 저장돼요</small><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-..."></label>
+    <label>AI 도우미 <select id="sProvider"><option value="gemini">Gemini (무료 등급)</option><option value="claude">Claude (유료)</option></select></label>
+    <div id="gemBox"><label>Gemini API 키 <small class="hint">aistudio.google.com 의 'Get API key'에서 무료로 받아요. 이 기기에만 저장돼요</small><input id="sGemKey" type="password" autocomplete="off" placeholder="AIza..."></label>
+      <p class="hint">무료 등급에서는 보낸 내용(시간표·일정)이 구글 서비스 개선에 쓰이고 사람이 볼 수도 있어요. 하루 사용 횟수에도 제한이 있어요.</p></div>
+    <div id="claudeBox"><label>Claude API 키 <small class="hint">이 기기에만 저장돼요</small><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-..."></label>
     <p class="hint" id="usageLine"></p>
-    <label>AI 모델<select id="sModel"><option value="claude-sonnet-5-5">Claude Sonnet 5.5 (추천)</option><option value="claude-haiku-5-5">Claude Haiku 5.5 (더 저렴)</option><option value="claude-opus-5-5">Claude Opus 5.5 (가장 꼼꼼)</option></select></label>
+    <label>AI 모델<select id="sModel"><option value="claude-sonnet-5-5">Claude Sonnet 5.5 (추천)</option><option value="claude-haiku-5-5">Claude Haiku 5.5 (더 저렴)</option><option value="claude-opus-5-5">Claude Opus 5.5 (가장 꼼꼼)</option></select></label></div>
+    <label class="row"><input type="checkbox" id="sApprove"> 새로 들어오는 사람은 내가 허락하기 (방장일 때)</label>
+    <label class="row"><input type="checkbox" id="sRemember"> AI 키를 이 기기에 기억하기 <small class="hint">(끄면 창을 닫을 때 지워져요)</small></label>
     <label>내 생활 패턴 <small class="hint">AI가 계획 짤 때 지켜요</small><textarea id="sLife" rows="4" placeholder="예: 평일 9~18시 회사, 저녁 8시부터 공부 가능, 토요일 오전만 공부, 일요일 쉼. 준비 시험: 토익(1/10), 컴활 2급. 교재: 해커스 토익 RC"></textarea></label>
     <label class="row" id="sBaseRow"><input type="checkbox" id="sBase"> 명지 기본 일정 쓰기 <small class="hint">(명지만 켜세요)</small></label>
     <div class="set-btns"><button class="btn" value="cancel" type="submit">닫기</button><button class="btn primary" id="saveSet" value="save" type="submit">저장</button></div>
   </form>
 </dialog>
 
-<script src="config.js?v=20"></script>
+<script src="config.js?v=26"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.js?v=20"></script>
-<script src="app.js?v=20"></script>
-<script src="planner.js?v=20"></script>
-<script src="sync.js?v=20"></script>
+<script src="schedule-data.js?v=26"></script>
+<script src="app.js?v=26"></script>
+<script src="planner.js?v=26"></script>
+<script src="sync.js?v=26"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const SKIP = new Set(['sr:apiKey', 'sr:linkedUser', 'sr:syncAt']);
+  const SKIP = new Set(['sr:apiKey', 'sr:gemKey', 'sr:linkedUser', 'sr:syncAt']);
   const ok = window.SUPABASE_URL && window.SUPABASE_ANON_KEY && window.supabase && window.supabase.createClient;
   const setState = (t) => { const s = $('syncState'); if (s) s.textContent = t; };
 
