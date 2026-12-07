@@ -46,10 +46,16 @@
   window.studyRoom = { isHost: () => isHost, title: () => roomTitle, joined: () => !!peer };
   let localStream = null;
   let peer = null, isHost = false, hostId = '';
-  const conns = {};      // 방장: 참가자별 데이터 연결 / 참가자: 방장 연결 하나
-  const calls = {};      // 영상 연결
-  let members = {};      // peerId -> {name, status, timer, cam}
+  // 연결 ID를 이름표로 쓰는 객체는 Object.create(null)로 만들어요. {}는 constructor·toString 같은 이름이 처음부터 들어 있어요.
+  const conns = Object.create(null);      // 방장: 참가자별 데이터 연결 / 참가자: 방장 연결 하나
+  const calls = Object.create(null);      // 영상 연결
+  let members = Object.create(null);      // peerId -> {name, status, timer, cam}
   let hostConn = null, ended = false;
+  const HELLO_WAIT_MS = 15000;   // 연결하고 이 시간 안에 인사(hello)가 없으면 끊어요
+  const VIDEO_WAIT_MS = 8000;    // 이 시간이 지나도 영상이 안 오면 '영상 없이 연결됨'으로 보여요
+  const UNKNOWN_HOST_NAME = '(이름 모름)';
+  // 중계 서버가 자동으로 만들어 주는 연결 ID 모양(UUID)만 참가자로 받아요.
+  const okPeerId = (id) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 
   $('joinForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -225,7 +231,7 @@
   renderRooms();
 
   // ---------- 화상 타일 ----------
-  const tiles = {}; // key -> {box, video, nm, st, tm, noCam}
+  const tiles = Object.create(null); // key -> {box, video, nm, st, tm, noCam, at}
   function addTile(key, name, stream, isMe) {
     let t = tiles[key];
     if (!t) {
@@ -241,7 +247,7 @@
       cap.append(left, tm);
       box.append(video, noCam, cap);
       $('grid').append(box);
-      t = tiles[key] = { box, video, nm, st, tm, noCam };
+      t = tiles[key] = { box, video, nm, st, tm, noCam, at: Date.now() };
     }
     if (stream && t.video.srcObject !== stream) {
       t.video.srcObject = stream;
@@ -278,9 +284,17 @@
     p.on('open', () => {
       peer = p; isHost = false; onPeerReady();
       hostConn = p.connect(hostId, { reliable: true, metadata: { name: me.name } });
-      hostConn.on('open', () => { hostConn.send({ t: 'hello', info: myInfo(), did: deviceId() }); });
+      hostConn.on('open', () => {
+        // 방장은 이때부터 내 영상을 받을 수 있으니, 영상이 안 와도 화면에 보이게 해요.
+        if (!members[hostId]) members = withHost(members);
+        renderMembers();
+        hostConn.send({ t: 'hello', info: myInfo(), did: deviceId() });
+      });
       hostConn.on('data', onGuestData);
-      hostConn.on('close', () => { if (!ended) $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.'; });
+      hostConn.on('close', () => {
+        members = without(members, hostId); dropPeer(hostId); renderMembers();
+        if (!ended) $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.';
+      });
     });
     p.on('error', showNet);
   }
@@ -289,6 +303,7 @@
     members[peer.id] = myInfo();
     peer.on('call', (call) => {
       // 허락받고 들어온 사람(참가자 목록에 있는 사람)의 영상 연결만 받아요.
+      if (!okPeerId(call.peer) && !(!isHost && call.peer === hostId)) { try { call.close(); } catch (e) {} return; }
       let tries = 0;
       const check = () => {
         if (members[call.peer] || (!isHost && call.peer === hostId)) { call.answer(outStream()); wireCall(call); }
@@ -299,7 +314,9 @@
     });
     if (isHost) {
       peer.on('connection', (conn) => {
+        if (!okPeerId(conn.peer)) { try { conn.close(); } catch (e) {} return; }
         conn.on('data', (msg) => onHostData(conn, msg));
+        setTimeout(() => { if (!approved.has(conn.peer) && !knockBox(conn.peer)) { try { conn.close(); } catch (e) {} } }, HELLO_WAIT_MS);
         conn.on('close', () => {
           removeKnock(conn.peer);
           const nm = members[conn.peer] && members[conn.peer].name;
@@ -332,7 +349,7 @@
   const approved = new Set();
   function deviceId() { let d = store.get('did', ''); if (!/^[a-z0-9]{16}$/.test(d)) { d = randomCode(16); store.set('did', d); } return d; }
   const trusted = () => store.get('trusted:' + me.room, []) || [];
-  const rate = {};
+  const rate = Object.create(null);
   function tooFast(id) { // 5초에 메시지 8개 넘게 보내면 잠깐 무시해요
     const now = Date.now(); const r = rate[id] = (rate[id] || []).filter((t) => now - t < 5000); r.push(now); return r.length > 8;
   }
@@ -340,11 +357,12 @@
     approved.add(conn.peer); conns[conn.peer] = conn;
     members[conn.peer] = info;
     broadcast();
-    conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) });
+    conn.send({ t: 'welcome', members: Object.assign({}, members), host: peer.id, title: roomTitle, chat: chatHist.slice(-30) });
     sysChat(info.name + '님이 들어왔어요');
     window.studyMusic.late().forEach((m) => conn.send(m));
   }
-  function removeKnock(id) { const k = document.querySelector('.knock[data-id="' + CSS.escape(id) + '"]'); if (k) k.remove(); if (!$('knocks').children.length) $('knocks').hidden = true; }
+  const knockBox = (id) => document.querySelector('.knock[data-id="' + CSS.escape(id) + '"]');
+  function removeKnock(id) { const k = knockBox(id); if (k) k.remove(); if (!$('knocks').children.length) $('knocks').hidden = true; }
   function knock(conn, info, did) {
     if (!store.get('approveJoin', true) || (did && trusted().includes(did))) { admit(conn, info); return; }
     conn.send({ t: 'wait' });
@@ -371,7 +389,7 @@
   }
   function onHostData(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
-    if (msg.t === 'hello') { if (!approved.has(conn.peer) && !document.querySelector('.knock[data-id="' + CSS.escape(conn.peer) + '"]')) knock(conn, cleanInfo(msg.info), /^[a-z0-9]{16}$/.test(String(msg.did || '')) ? msg.did : ''); return; }
+    if (msg.t === 'hello') { if (!approved.has(conn.peer) && !knockBox(conn.peer)) knock(conn, cleanInfo(msg.info), /^[a-z0-9]{16}$/.test(String(msg.did || '')) ? msg.did : ''); return; }
     if (!approved.has(conn.peer)) return; // 허락받기 전에는 아무것도 못 보내요
     if (tooFast(conn.peer)) return;
     if (msg.t === 'chat') {
@@ -391,7 +409,8 @@
   }
   function broadcast() {
     members[peer.id] = myInfo();
-    Object.values(conns).forEach((c) => { if (c.open) c.send({ t: 'members', members, title: roomTitle }); });
+    const list = Object.assign({}, members);
+    Object.values(conns).forEach((c) => { if (c.open) c.send({ t: 'members', members: list, title: roomTitle }); });
     renderMembers();
   }
   // 참가자
@@ -403,6 +422,7 @@
     if (msg.t === 'denied' || msg.t === 'kicked') {
       ended = true;
       $('netMsg').textContent = msg.t === 'denied' ? '방장이 입장을 허락하지 않았어요.' : '방장이 방에서 내보냈어요.';
+      members = Object.create(null);
       try { peer.destroy(); } catch (e) {} Object.keys(tiles).forEach((k) => { if (k !== 'me') removeTile(k); });
       return;
     }
@@ -420,10 +440,15 @@
     if (msg.t === 'msync') window.studyMusic.onSync(msg);
     if (msg.t === 'mstop') window.studyMusic.onStop(msg);
   }
+  const without = (obj, id) => { const next = Object.create(null); Object.keys(obj).forEach((k) => { if (k !== id) next[k] = obj[k]; }); return next; };
+  // 방장이 목록에서 자기를 빼고 보내도, 연결돼 있는 동안은 방장을 목록에 넣어요.
+  const withHost = (obj) => Object.assign(Object.create(null), obj, { [hostId]: obj[hostId] || cleanInfo({ name: UNKNOWN_HOST_NAME }) });
   function setMembers(m) {
-    const next = {};
-    if (m && typeof m === 'object') Object.keys(m).forEach((id) => { next[String(id).slice(0, 80)] = cleanInfo(m[id]); });
-    Object.keys(tiles).forEach((k) => { if (k !== 'me' && !next[k]) dropPeer(k); });
+    const list = Object.create(null);
+    if (m && typeof m === 'object') Object.keys(m).forEach((id) => { if (id === hostId || okPeerId(id)) list[id] = cleanInfo(m[id]); });
+    const next = hostConn && hostConn.open ? withHost(list) : list;
+    // 목록에서 빠진 사람과는 영상 연결도 끊어요.
+    Object.keys(tiles).concat(Object.keys(calls)).forEach((k) => { if (k !== 'me' && !next[k]) dropPeer(k); });
     members = next;
     renderMembers();
   }
@@ -458,12 +483,14 @@
     const all = Object.assign({}, members, { [peer.id]: myInfo() });
     Object.keys(all).forEach((id) => {
       const key = id === peer.id ? 'me' : id;
-      const t = tiles[key];
-      if (!t) return;
       const m = all[id];
-      t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '') + (m.mic ? ' 🎙' : '');
+      // 내 영상을 받을 수 있는 상대는 영상이 안 와도 반드시 타일로 보여요.
+      const t = tiles[key] || (key === 'me' ? null : addTile(key, m.name, null, false));
+      if (!t) return;
+      const noVideo = key !== 'me' && !t.video.srcObject;
+      t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '') + (!isHost && id === hostId ? ' (방장)' : '') + (m.mic ? ' 🎙' : '');
       if (t.av !== m.avatar) { t.noCam.innerHTML = avatarSVG(m.avatar); t.av = m.avatar; }
-      t.noCam.hidden = m.cam;
+      t.noCam.hidden = m.cam && !noVideo;
       t.box.classList.toggle('sharing', !!m.sharing);
       if (m.sharing) t.st.textContent = '화면 공유 중' + (m.status ? ' · ' + m.status : '');
       t.st.textContent = m.status || (m.timer.running ? (m.timer.phase === 'break' ? '쉬는 중' : '집중 중') : '대기 중');
@@ -483,10 +510,12 @@
       const awayMs = key === 'me' ? (awaySince ? Date.now() - awaySince : 0) : (m.away ? m.away + (Date.now() - (m.awayAt || Date.now())) : 0);
       t.box.classList.toggle('away', awayMs > 0);
       if (awayMs > 0) t.st.textContent = '👀 딴짓 중 · ' + Math.max(1, Math.round(awayMs / 60000)) + '분째';
+      if (noVideo) t.st.textContent = Date.now() - t.at < VIDEO_WAIT_MS ? '영상 연결 중…' : '영상 없이 연결됨';
     });
-    const n = Object.keys(tiles).length;
+    const n = Object.keys(all).length; // 타일 수가 아니라 연결된 사람 수
     $('grid').dataset.n = String(Math.min(n, 3));
-    if (peer) $('roomInfo').textContent = (isHost ? '내가 방장' : '참가 중') + ' · ' + n + '명';
+    const host = !isHost && members[hostId] ? ' · 방장 ' + members[hostId].name : '';
+    $('roomInfo').textContent = (isHost ? '내가 방장' : '참가 중') + host + ' · ' + n + '명';
   }
 
 
