@@ -24,7 +24,7 @@
 
   // ---------- 입장 ----------
   const params = new URLSearchParams(location.search);
-  $('jName').value = store.get('name', '');
+  $('jName').value = ''; // 이름은 자동으로 채우지 않아요
   $('jRoom').value = ''; // 링크로 들어와도 방 코드는 직접 입력해요
   $('jFacing').value = store.get('facing', 'user') === 'environment' ? 'environment' : 'user';
   if (params.get('room')) history.replaceState(null, '', location.pathname); // 초대 링크로 들어와도 주소창에서 방 코드를 지워요
@@ -160,7 +160,6 @@
   let myAvatar = AVATAR_KEYS.includes(store.get('avatar', '')) ? store.get('avatar', '') : 'gyul';
   window.addEventListener('data-synced', () => {
     const k = store.get('avatar', ''); if (AVATAR_KEYS.includes(k) && k !== myAvatar) { myAvatar = k; document.querySelectorAll('.av-btn').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.k === k))); }
-    if (!$('jName').value) $('jName').value = store.get('name', '');
     renderTotals();
   });
   (function buildPicker() {
@@ -208,7 +207,7 @@
   }
   $('newRoomBtn').addEventListener('click', () => {
     if (!$('jName').value.trim()) { $('jMsg').textContent = '먼저 이름을 적어 주세요.'; $('jName').focus(); return; }
-    const title = ($('jTitle').value.trim() || $('jName').value.trim() + '의 공부방').slice(0, 30);
+    const title = ($('jTitle').value.trim() || '새 공부방').slice(0, 30);
     const code = randomCode();
     saveRoom(code, title, true);
     $('jRoom').value = code; $('jTitle').value = title; joinMine = true; $('joinForm').requestSubmit();

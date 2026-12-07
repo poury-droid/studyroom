@@ -75,7 +75,6 @@
     $('googleBtn').hidden = signed; $('logoutBtn').hidden = !signed;
     const nm = signed ? (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) || user.email : '';
     $('whoami').textContent = signed ? nm + ' 님으로 로그인됨 · 폰·PC 어디서나 같은 계획표' : '로그인하면 폰·PC 어디서나 같은 계획표를 써요';
-    if (signed && nm && !$('jName').value) $('jName').value = String(nm).slice(0, 20);
     if (!signed) setState('로그인 안 함 · 이 기기에만 저장');
   }
 
