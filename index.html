@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://0.peerjs.com wss://0.peerjs.com https://api.anthropic.com https://generativelanguage.googleapis.com https://www.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>귤귤 공부방</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=31">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ff9f5a">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="귤귤 공부방">
+</head>
+<body>
+
+<!-- 앱 잠금 -->
+<section id="lockScreen" class="lock-screen" hidden>
+  <form id="pinForm" class="join-card">
+    <h1>🔒 잠겨 있어요</h1>
+    <p class="sub">앱 잠금 PIN을 넣어 주세요.</p>
+    <input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN">
+    <button class="btn primary" type="submit">열기</button>
+    <p class="hint" id="pinMsg"></p>
+  </form>
+</section>
+
+<!-- 입장 화면 -->
+<section id="join" class="join">
+  <div class="join-card">
+    <svg class="mascot" viewBox="0 0 120 120" aria-hidden="true">
+      <ellipse cx="60" cy="108" rx="34" ry="6" class="m-shadow"/>
+      <path d="M60 22c4-10 14-13 22-10-3 9-12 13-22 10z" class="m-leaf"/>
+      <path d="M58 26c0-6 1-10 3-13" class="m-stem"/>
+      <circle cx="60" cy="64" r="40" class="m-body"/>
+      <ellipse cx="46" cy="46" rx="10" ry="6" class="m-shine"/>
+      <g class="m-open"><circle cx="46" cy="64" r="4.5" class="m-eye"/><circle cx="74" cy="64" r="4.5" class="m-eye"/></g>
+      <g class="m-closed"><path d="M41 65q5 4 10 0" class="m-line"/><path d="M69 65q5 4 10 0" class="m-line"/></g>
+      <path d="M54 74q6 6 12 0" class="m-line"/>
+      <circle cx="37" cy="74" r="5" class="m-cheek"/><circle cx="83" cy="74" r="5" class="m-cheek"/>
+      <g class="m-pencil"><rect x="86" y="76" width="7" height="30" rx="2" transform="rotate(25 89 91)" class="m-pen"/><path d="M95 104l-2 7-4-5z" class="m-tip"/></g>
+      <g class="m-zz"><text x="92" y="30">z</text><text x="102" y="18">z</text></g>
+    </svg>
+    <h1>귤귤 공부방</h1>
+    <p class="sub">귤귤이랑 같이 공부해요! 초대 링크를 받은 친구도 같은 방으로 와요.</p>
+    <div id="loginBox" class="login-box">
+      <button type="button" class="btn google" id="googleBtn"><span class="g">G</span> 구글로 로그인</button>
+      <p class="hint" id="whoami">로그인하면 폰·PC 어디서나 같은 계획표를 써요</p>
+      <button type="button" class="chip" id="logoutBtn" hidden>로그아웃</button>
+    </div>
+    <form id="joinForm">
+      <label>이름<input id="jName" maxlength="20" placeholder="내 이름이나 별명" required></label>
+      <fieldset class="avatar-pick"><legend>내 캐릭터 <small class="hint">카메라를 끄면 이 친구가 대신 앉아 있어요</small></legend>
+        <div id="avatarPick" class="avatars" role="radiogroup"></div>
+      </fieldset>
+      <label class="row"><input type="checkbox" id="jCam" checked> 카메라 켜고 들어가기</label>
+      <label class="facing">휴대폰 카메라 <select id="jFacing"><option value="user">전면 (내 얼굴)</option><option value="environment">후면 (책상·노트)</option></select></label>
+      <section class="my-rooms">
+        <h2>내 공부방</h2>
+        <p class="invite-note" id="inviteNote" hidden></p>
+        <ul id="roomList" class="room-list"></ul>
+        <button type="button" class="btn primary wide" id="newRoomBtn">+ 내 공부방 만들기</button>
+      </section>
+      <details id="manualBox" class="manual">
+        <summary>방 코드로 직접 들어가기</summary>
+        <label>공부방 이름 <small class="hint">(방장이 정해요)</small><input id="jTitle" maxlength="30" placeholder="예: 새벽 공부방"></label>
+        <label>방 코드 <small class="hint">영문·숫자 6자 이상</small>
+          <span class="pw"><input id="jRoom" type="password" maxlength="24" placeholder="영문·숫자로 정해요" autocomplete="off"><button type="button" class="chip" id="jRoomShow" aria-label="방 코드 보기">보기</button></span></label>
+        <button type="submit" class="btn">이 코드로 입장</button>
+      </details>
+      <p class="hint" id="jMsg"></p>
+    </form>
+    <p class="hint">내 공부방을 만들면 내가 방장이에요. '초대 링크 복사'로 친구를 부르면, 친구는 링크만 누르면 방이 목록에 생겨요. 방장이 나가면 방이 닫히니 방장은 창을 켜 두세요.</p>
+  </div>
+</section>
+
+<!-- 공부방 -->
+<main id="room" class="room" hidden>
+  <header class="top">
+    <div class="brand">
+      <svg class="mascot small" id="headMascot" viewBox="0 0 120 120" aria-hidden="true">
+      <ellipse cx="60" cy="108" rx="34" ry="6" class="m-shadow"/>
+      <path d="M60 22c4-10 14-13 22-10-3 9-12 13-22 10z" class="m-leaf"/>
+      <path d="M58 26c0-6 1-10 3-13" class="m-stem"/>
+      <circle cx="60" cy="64" r="40" class="m-body"/>
+      <ellipse cx="46" cy="46" rx="10" ry="6" class="m-shine"/>
+      <g class="m-open"><circle cx="46" cy="64" r="4.5" class="m-eye"/><circle cx="74" cy="64" r="4.5" class="m-eye"/></g>
+      <g class="m-closed"><path d="M41 65q5 4 10 0" class="m-line"/><path d="M69 65q5 4 10 0" class="m-line"/></g>
+      <path d="M54 74q6 6 12 0" class="m-line"/>
+      <circle cx="37" cy="74" r="5" class="m-cheek"/><circle cx="83" cy="74" r="5" class="m-cheek"/>
+      <g class="m-pencil"><rect x="86" y="76" width="7" height="30" rx="2" transform="rotate(25 89 91)" class="m-pen"/><path d="M95 104l-2 7-4-5z" class="m-tip"/></g>
+      <g class="m-zz"><text x="92" y="30">z</text><text x="102" y="18">z</text></g>
+    </svg>
+      <div>
+      <h1 class="title" id="roomTitle">귤귤 공부방</h1>
+      <p class="sub"><span id="roomInfo"></span> <span id="syncState" class="sync"></span></p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="copyLink">초대 링크 복사</button>
+      <button class="btn" id="openSettings">설정</button>
+      <button class="btn" id="camBtn">카메라 끄기</button>
+      <button class="btn" id="flipBtn" hidden>후면 카메라로</button>
+      <button class="btn" id="micBtn">마이크 켜기</button>
+      <button class="btn" id="shareBtn" hidden>화면 공유</button>
+      <button class="btn danger" id="leaveBtn">나가기</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="videos" aria-label="참가자 화면">
+      <div id="grid" class="grid"></div>
+      <div id="knocks" class="knocks" hidden></div>
+      <p class="hint" id="netMsg"></p>
+      <section class="panel chat" id="chatBox">
+        <h2 class="chat-h">채팅 <button class="chip" id="chatToggle" type="button">접기</button></h2>
+        <ul id="chatLog" class="chat-log" aria-live="polite"></ul>
+        <div class="emojis" id="emojis">
+          <button type="button" class="emo">👍</button><button type="button" class="emo">🔥</button><button type="button" class="emo">💪</button><button type="button" class="emo">👏</button><button type="button" class="emo">☕</button><button type="button" class="emo">😴</button><button type="button" class="emo">🍊</button><button type="button" class="emo">❤️</button>
+        </div>
+        <form id="chatForm" class="todo-add">
+          <input id="chatIn" maxlength="200" placeholder="메시지 보내기" autocomplete="off">
+          <button class="btn primary" type="submit">보내기</button>
+        </form>
+      </section>
+    </section>
+
+    <aside class="side">
+      <!-- 타이머 -->
+      <section class="panel timer">
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab" data-mode="pomo" aria-selected="true">뽀모도로</button>
+          <button role="tab" class="tab" data-mode="watch" aria-selected="false">스톱워치</button>
+        </div>
+        <p class="phase" id="phase">집중</p>
+        <div class="clock num" id="clock">25:00</div>
+        <div class="presets" id="presets">
+          <button class="chip on" data-f="25" data-b="5">25 / 5</button>
+          <button class="chip" data-f="50" data-b="10">50 / 10</button>
+          <button class="chip" data-f="80" data-b="10">80 / 10</button>
+        </div>
+        <div class="ctrl">
+          <button class="btn primary big" id="startBtn">시작</button>
+          <button class="btn" id="resetBtn">초기화</button>
+          <button class="btn" id="skipBtn">건너뛰기</button>
+        </div>
+        <label class="statusIn">지금 하는 공부<input id="statusIn" maxlength="30" placeholder="예: NCS 수리"></label>
+        <p class="today-total">오늘 집중 <b class="num" id="total">0분</b> · 뽀모도로 <b class="num" id="pomoCount">0</b>회<span id="awayTotal"></span></p>
+        <label class="row watch"><input type="checkbox" id="watchAway"> 딴짓 감시 (집중 중 다른 앱·탭으로 가면 모두에게 알려요)</label>
+      </section>
+
+      <!-- 음악 -->
+      <section class="panel">
+        <h2>음악</h2>
+        <form id="musicForm" class="todo-add">
+          <input id="musicIn" placeholder="유튜브 또는 스포티파이 플리 링크 붙여넣기">
+          <button class="btn" type="submit">재생</button>
+        </form>
+        <div class="music-btns">
+          <button class="chip" id="lofiBtn" type="button">lofi 라디오</button>
+          <button class="chip" id="shareMusic" type="button" disabled>방에 같이 듣기</button>
+          <button class="chip" id="stopMusic" type="button" hidden>끄기</button>
+        </div>
+        <p class="hint" id="musicMsg"></p>
+        <div id="sharedMusic" class="shared" hidden></div>
+        <div id="volRow" class="vol-row" hidden><span>🔈</span><input type="range" id="volIn" min="0" max="100" step="1" aria-label="음악 소리 크기"><span class="num" id="volVal">60</span></div>
+        <p class="follow" id="followTag" hidden>🎧 같이 듣는 중 <button class="chip" id="unfollow" type="button">그만 듣기</button></p>
+        <div id="player" class="player" hidden></div>
+      </section>
+
+      <!-- 시간표 -->
+      <section class="panel">
+        <div class="day-nav">
+          <button class="chip" id="dayPrev" type="button" aria-label="이전 날">◀</button>
+          <h2 id="dayLabel">오늘</h2>
+          <button class="chip" id="dayNext" type="button" aria-label="다음 날">▶</button>
+        </div>
+        <p class="hint" id="dayNoteLine"></p>
+        <div id="unlockBox" class="unlock" hidden>
+          <p>🔒 내 계획이 잠겨 있어요. 계획 비밀번호를 넣으면 이 기기에서 열려요.</p>
+          <form id="unlockForm" class="todo-add"><input id="unlockIn" type="password" autocomplete="current-password" placeholder="계획 비밀번호"><button class="btn primary" type="submit">열기</button></form>
+          <p class="hint" id="unlockMsg"></p>
+        </div>
+        <ol id="blocks" class="blocks"></ol>
+        <div class="blk-tools">
+          <button class="chip" id="addBlkBtn" type="button">+ 시간 추가</button>
+          <span id="delayBox" class="delay">밀렸어요
+            <button class="chip" data-delay="15" type="button">15분</button>
+            <button class="chip" data-delay="30" type="button">30분</button>
+            <button class="chip" data-delay="60" type="button">1시간</button>
+          </span>
+          <button class="chip" id="carryBtn" type="button">못 한 일 옮기기</button>
+          <button class="chip" id="restBtn" type="button">오늘은 쉬기</button>
+          <button class="chip" id="resetDay" type="button">기본 계획으로</button>
+        </div>
+        <form id="blkForm" class="blk-form" hidden>
+          <input type="hidden" id="bId">
+          <div class="two"><label>시작<input type="time" id="bStart" required></label><label>끝<input type="time" id="bEnd" required></label></div>
+          <label>할 일<input id="bTask" maxlength="60" required placeholder="예: 독끝 수리 자료해석"></label>
+          <div class="three"><label>목표 분량<input type="number" id="bGoal" min="0" max="9999" inputmode="numeric" placeholder="30"></label>
+            <label>단위<select id="bUnit"><option>쪽</option><option>문제</option><option>회</option><option>Day</option><option>강</option><option>세트</option></select></label>
+            <label>교재 (진도 연결)<select id="bBook"><option value="">없음</option></select></label></div>
+          <label>범위 메모 <small class="hint">선택</small><input id="bRange" maxlength="40" placeholder="예: p.120~150, Part 5"></label>
+          <div class="set-btns"><button class="btn danger" type="button" id="bDel" hidden>삭제</button><button class="btn" type="button" id="bCancel">취소</button><button class="btn primary" type="submit">저장</button></div>
+        </form>
+        <h3 class="sub-h">할 일 메모</h3>
+        <form id="todoForm" class="todo-add">
+          <input id="todoIn" maxlength="60" placeholder="시간 안 정한 할 일 추가">
+          <button class="btn" type="submit">추가</button>
+        </form>
+        <ul id="todos" class="checks"></ul>
+      </section>
+
+      <!-- AI 일정 도우미 -->
+      <section class="panel">
+        <h2>AI 일정 도우미</h2>
+        <p class="hint">새 일정이 생기거나 밀렸으면 말로 알려주세요. 시간표를 다시 짜 줘요.</p>
+        <div class="presets left" id="aiPresets">
+          <button class="chip" type="button" data-q="내 생활 패턴과 일정을 보고 오늘부터 7일 시간표를 처음부터 짜줘.">이번 주 시간표 새로 짜기</button>
+          <button class="chip" type="button" data-q="오늘 남은 시간 시간표를 지금 시각부터 현실적으로 다시 짜줘.">오늘 남은 시간 다시</button>
+          <button class="chip" type="button" data-q="오늘 공부 기록과 못 끝낸 일을 보고 내일부터 7일 시간표를 다시 짜줘.">내일부터 7일 다시</button>
+          <button class="chip" type="button" data-q="오늘 야근해서 9시에 집에 도착해. 오늘 계획을 줄이고 못 한 건 뒤로 넘겨줘.">야근했어요</button>
+        </div>
+        <form id="aiForm">
+          <textarea id="aiIn" rows="3" maxlength="400" placeholder="예: 12/9 오후 2시에 보건소 면접이 생겼어 / 오늘 수리 자료해석을 반밖에 못 했어"></textarea>
+          <button class="btn primary wide" id="aiBtn" type="submit">AI에게 보내기</button>
+        </form>
+        <p class="hint" id="aiMsg"></p>
+        <div id="aiResult" class="ai-result" hidden></div>
+      </section>
+
+      <!-- 공부 기록 -->
+      <section class="panel">
+        <h2>오늘 공부 기록</h2>
+        <p class="hint" id="logSummary"></p>
+        <ul id="logBars" class="bars"></ul>
+        <ul id="amtList" class="amt-list"></ul>
+        <h3 class="sub-h">교재 진도</h3>
+        <ul id="books" class="books"></ul>
+        <details class="add-ev">
+          <summary>교재 추가하기</summary>
+          <form id="bookForm">
+            <label>교재 이름<input id="bkName" maxlength="40" required placeholder="예: NCS 독끝 기본서"></label>
+            <div class="two"><label>전체 쪽수<input type="number" id="bkTotal" min="1" max="99999" required placeholder="620"></label><label>지금 쪽<input type="number" id="bkCur" min="0" max="99999" placeholder="0"></label></div>
+            <button class="btn" type="submit">추가</button>
+          </form>
+        </details>
+        <label class="statusIn">오늘 한 줄 메모 (AI가 참고해요)<input id="dayNote" maxlength="120" placeholder="예: 수리 자료해석이 너무 오래 걸림"></label>
+      </section>
+
+      <!-- 내 일정 -->
+      <section class="panel">
+        <h2>내 일정</h2>
+        <ul id="upcoming" class="upcoming"></ul>
+        <details class="add-ev">
+          <summary>일정 추가하기</summary>
+          <form id="evForm">
+            <label>날짜<input type="date" id="evD" required></label>
+            <label>내용<input id="evW" maxlength="60" placeholder="예: 서류 마감" required></label>
+            <label>메모<input id="evO" maxlength="60" placeholder="예: OO공사 행정직"></label>
+            <button class="btn" type="submit">추가</button>
+          </form>
+        </details>
+        <a class="link" id="baseLink" href="https://claude.ai/artifact/47K8PFDvznxMVccTYC2Rwp" target="_blank" rel="noopener">전체 일정 페이지 열기 →</a>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<dialog id="settings" class="settings">
+  <form method="dialog" id="setForm">
+    <h2>설정</h2>
+    <label>공부방 이름 <small class="hint">방장이 바꾸면 모두에게 바뀌어요</small><input id="sTitle" maxlength="30"></label>
+    <label>AI 도우미 <select id="sProvider"><option value="gemini">Gemini (무료 등급)</option><option value="claude">Claude (유료)</option></select></label>
+    <div id="gemBox"><label>Gemini API 키 <small class="hint">aistudio.google.com 의 'Get API key'에서 무료로 받아요. 이 기기에만 저장돼요</small><input id="sGemKey" type="password" autocomplete="off" placeholder="AIza..."></label>
+      <p class="hint">무료 등급에서는 보낸 내용(시간표·일정)이 구글 서비스 개선에 쓰이고 사람이 볼 수도 있어요. 하루 사용 횟수에도 제한이 있어요.</p></div>
+    <div id="claudeBox"><label>Claude API 키 <small class="hint">이 기기에만 저장돼요</small><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-..."></label>
+    <p class="hint" id="usageLine"></p>
+    <label>AI 모델<select id="sModel"><option value="claude-sonnet-5-5">Claude Sonnet 5.5 (추천)</option><option value="claude-haiku-5-5">Claude Haiku 5.5 (더 저렴)</option><option value="claude-opus-5-5">Claude Opus 5.5 (가장 꼼꼼)</option></select></label></div>
+    <label>앱 잠금 PIN <small class="hint">숫자 4~8자리. 앱을 열 때마다 물어봐요. 비우면 잠금 없음</small><input id="sPin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="예: 2580"></label>
+    <label>계획 비밀번호 <small class="hint">받은 비밀번호로 내 기본 일정을 불러와요</small>
+      <span class="pw"><input id="sPlanPw" type="password" autocomplete="off" placeholder="계획 비밀번호"><button type="button" class="chip" id="sPlanBtn">불러오기</button></span></label>
+    <p class="hint" id="sPlanMsg"></p>
+    <button type="button" class="chip" id="lockPlanBtn">이 기기에서 내 계획 지우기 (다시 열려면 비밀번호)</button>
+    <button type="button" class="chip" id="clearTrusted">바로 들어오게 한 친구 목록 지우기</button>
+    <label class="row"><input type="checkbox" id="sApprove"> 새로 들어오는 사람은 내가 허락하기 (방장일 때)</label>
+    <label class="row"><input type="checkbox" id="sRemember"> AI 키를 이 기기에 기억하기 <small class="hint">(끄면 창을 닫을 때 지워져요)</small></label>
+    <label>내 생활 패턴 <small class="hint">AI가 계획 짤 때 지켜요</small><textarea id="sLife" rows="4" placeholder="예: 평일 9~18시 회사, 저녁 8시부터 공부 가능, 토요일 오전만 공부, 일요일 쉼. 준비 시험: 토익(1/10), 컴활 2급. 교재: 해커스 토익 RC"></textarea></label>
+    <label class="row" id="sBaseRow"><input type="checkbox" id="sBase"> 내 기본 일정 쓰기 <small class="hint">(계획 비밀번호가 있는 사람만)</small></label>
+    <div class="set-btns"><button class="btn" value="cancel" type="submit">닫기</button><button class="btn primary" id="saveSet" value="save" type="submit">저장</button></div>
+  </form>
+</dialog>
+
+<script src="lock.js?v=31"></script>
+<script src="config.js?v=31"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="schedule-data.enc.js?v=31"></script>
+<script src="app.js?v=31"></script>
+<script src="planner.js?v=31"></script>
+<script src="sync.js?v=31"></script>
+</body>
+</html>

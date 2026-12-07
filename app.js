@@ -1,0 +1,976 @@
+/* 귤귤 공부방
+ * - 화상: PeerJS(WebRTC). 서버 없이 PeerJS 무료 중계 서버로 서로를 찾고, 영상은 참가자끼리 직접 주고받아요(메시 방식, 4~6명 권장).
+ * - 처음 들어온 사람이 방장(host). 다른 사람은 방장에게 붙고, 방장이 참가자 목록과 공부 상태를 모두에게 전달해요.
+ * - 타이머·할 일·집중 시간은 각자 브라우저(localStorage)에 저장돼요.
+ */
+(() => {
+  'use strict';
+
+  // ---------- 공통 ----------
+  const $ = (id) => document.getElementById(id);
+  const pad = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const DAY = ['일', '월', '화', '수', '목', '금', '토'];
+  const store = {
+    get(k, def) { try { const v = localStorage.getItem('sr:' + k); return v == null ? def : JSON.parse(v); } catch (e) { return def; } },
+    set(k, v) { try { localStorage.setItem('sr:' + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const fmt = (sec) => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s);
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  // ---------- 입장 ----------
+  const params = new URLSearchParams(location.search);
+  $('jName').value = store.get('name', '');
+  $('jRoom').value = ''; // 링크로 들어와도 방 코드는 직접 입력해요
+  $('jFacing').value = store.get('facing', 'user') === 'environment' ? 'environment' : 'user';
+  if (params.get('room')) history.replaceState(null, '', location.pathname); // 초대 링크로 들어와도 주소창에서 방 코드를 지워요
+  $('jRoomShow').addEventListener('click', () => {
+    const show = $('jRoom').type === 'password';
+    $('jRoom').type = show ? 'text' : 'password';
+    $('jRoomShow').textContent = show ? '숨기기' : '보기';
+  });
+
+  let me = { name: '', room: '' };
+  let camOn = false, hasCam = false;
+  let facing = store.get('facing', 'user') === 'environment' ? 'environment' : 'user';
+  let roomTitle = '귤귤 공부방';
+  function applyTitle(t) {
+    t = String(t || '').trim().slice(0, 30) || '귤귤 공부방';
+    roomTitle = t; $('roomTitle').textContent = t;
+    if (me.room) { store.set('title:' + me.room, t); const l = (store.get('rooms', []) || []); const r = l.find((x) => x.code === me.room); if (r && r.title !== t) { r.title = t; store.set('rooms', l); } }
+  }
+  window.studyRoom = { isHost: () => isHost, title: () => roomTitle, joined: () => !!peer };
+  let localStream = null;
+  let peer = null, isHost = false, hostId = '';
+  const conns = {};      // 방장: 참가자별 데이터 연결 / 참가자: 방장 연결 하나
+  const calls = {};      // 영상 연결
+  let members = {};      // peerId -> {name, status, timer, cam}
+  let hostConn = null, ended = false;
+
+  $('joinForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('jName').value.trim().slice(0, 20);
+    const room = $('jRoom').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
+    if (!name) { $('jMsg').textContent = '먼저 이름을 적어 주세요.'; $('jName').focus(); return; }
+    if (!room) { $('jMsg').textContent = '목록에서 방을 고르거나, 내 공부방을 만들어 주세요.'; return; }
+    if (room.length < 6) { $('jMsg').textContent = '방 코드는 남이 맞히기 어렵게 영문·숫자 6자 이상으로 정해 주세요. (예: 영문과 숫자를 섞어서)'; return; }
+    if (typeof Peer === 'undefined') { $('jMsg').textContent = '화상 연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
+    me = { name, room };
+    unlockAudio();
+    saveRoom(room, $('jTitle').value.trim() || (getRooms().find((x) => x.code === room) || {}).title || '', joinMine); joinMine = false;
+    store.set('name', name); store.set('room', room);
+    applyTitle($('jTitle').value.trim() || store.get('title:' + room, '') || '귤귤 공부방');
+    window.dispatchEvent(new CustomEvent('room-joined', { detail: { name } }));
+    $('jMsg').textContent = '카메라 준비 중…';
+    facing = $('jFacing').value === 'environment' ? 'environment' : 'user'; store.set('facing', facing);
+    localStream = await getStream($('jCam').checked);
+    $('join').hidden = true; $('room').hidden = false;
+    history.replaceState(null, '', location.pathname);
+    $('roomInfo').textContent = '연결 중…';
+    addTile('me', name, localStream, true);
+    updateFlipBtn();
+    if ($('jCam').checked && !hasCam && camFail) $('netMsg').textContent = camFail;
+    startPeer();
+  });
+
+  // 화질: 가능하면 1280×720, 초당 24장. 노트·책 글씨가 잘 보이도록 선명도 우선.
+  const VIDEO_HQ = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
+  const isPhone = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  const camOpts = () => Object.assign({}, VIDEO_HQ, { facingMode: { ideal: facing } }); // 기본은 전면(내 얼굴)
+  function tuneSenders(pc) {
+    if (!pc || !pc.getSenders) return;
+    pc.getSenders().forEach((s) => {
+      if (!s.track || s.track.kind !== 'video' || !s.getParameters) return;
+      const p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      const isScreen = typeof screenTrack !== 'undefined' && screenTrack && s.track === screenTrack;
+      p.encodings[0].maxBitrate = isScreen ? 2500000 : 1500000;
+      p.degradationPreference = 'maintain-resolution';
+      s.setParameters(p).catch(() => {});
+    });
+  }
+  let camFail = '';
+  function camErrText(e) {
+    const n = e && e.name;
+    if (n === 'NotAllowedError' || n === 'SecurityError') return '카메라 권한이 막혀 있어요. 주소창 왼쪽 자물쇠(아이폰은 aA) → 카메라 "허용"으로 바꾼 뒤 "카메라 켜기"를 눌러 주세요.';
+    if (n === 'NotReadableError' || n === 'AbortError') return '다른 앱이나 다른 탭(줌, 카톡 영상통화, 예전에 열어 둔 공부방 등)이 카메라를 쓰고 있어요. 그걸 끄고 "카메라 켜기"를 눌러 주세요.';
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return '카메라를 찾지 못했어요. 카메라가 연결돼 있는지 확인해 주세요.';
+    return '카메라를 켜지 못했어요. "카메라 켜기"를 눌러 다시 시도해 주세요.';
+  }
+  async function openCam() { // 고화질 → 기본 화질 순서로 시도
+    try { return await navigator.mediaDevices.getUserMedia({ video: camOpts() }); }
+    catch (e) { try { return await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e2) { camFail = camErrText(e2); return null; } }
+  }
+  function watchCam(t) {
+    if (!t) return;
+    t.addEventListener('ended', () => {
+      if (!localStream || !localStream.getVideoTracks().includes(t)) return;
+      hasCam = false; camOn = false; $('camBtn').textContent = '카메라 켜기';
+      $('netMsg').textContent = '카메라 연결이 끊겼어요. 다른 앱이 카메라를 가져갔을 수 있어요. "카메라 켜기"를 누르면 다시 켜져요.';
+      sendStatus(); renderMembers();
+    });
+  }
+  async function getStream(withCam) {
+    let stream = null; camFail = '';
+    if (withCam && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: camOpts(), audio: { echoCancellation: true, noiseSuppression: true } });
+      } catch (e) {
+        stream = await openCam(); if (!stream) camFail = camFail || camErrText(e);
+      }
+    }
+    if (!stream) { stream = blankStream(); camOn = false; hasCam = false; } else { hasCam = stream.getVideoTracks().length > 0; camOn = hasCam; }
+    // 카메라를 끄고 들어와도 마이크는 따로 준비해 둬요(꺼진 상태). 그래야 방 안에서 마이크를 켤 수 있어요.
+    if (!stream.getAudioTracks().length && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        mic.getAudioTracks().forEach((t) => stream.addTrack(t));
+      } catch (e) { micDenied = true; }
+    }
+    $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
+    stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 마이크는 꺼진 채로 시작
+    stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'detail'; } catch (e) {} });
+    if (hasCam) watchCam(stream.getVideoTracks()[0]);
+    return stream;
+  }
+  function blankStream() {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+    const g = c.getContext('2d'); g.fillStyle = '#0b0e14'; g.fillRect(0, 0, 320, 240);
+    const s = c.captureStream ? c.captureStream(1) : new MediaStream();
+    return s;
+  }
+
+
+  // ---------- 캐릭터 (귤귤이와 친구들, 직접 그린 오리지널) ----------
+  const AVATARS = {
+    gyul: { name: '귤귤이', body: '<circle cx="60" cy="64" r="40" fill="#ff9f5a"/><ellipse cx="46" cy="46" rx="10" ry="6" fill="#fff" opacity=".45"/><path d="M60 22c4-10 14-13 22-10-3 9-12 13-22 10z" fill="#8fd6bd" stroke="#5fb79a" stroke-width="2"/><path d="M58 26c0-6 1-10 3-13" stroke="#8a6a4c" stroke-width="3" fill="none" stroke-linecap="round"/>' },
+    berry: { name: '딸기딸', body: '<path d="M60 104C34 92 20 70 22 52c2-14 16-20 38-20s36 6 38 20c2 18-12 40-38 52z" fill="#ff7a8a"/><g fill="#ffe08a"><circle cx="40" cy="58" r="2"/><circle cx="80" cy="58" r="2"/><circle cx="50" cy="88" r="2"/><circle cx="70" cy="88" r="2"/><circle cx="34" cy="72" r="2"/><circle cx="86" cy="72" r="2"/></g><path d="M38 34l10-12 12 10 12-10 10 12-22 6z" fill="#8fd6bd" stroke="#5fb79a" stroke-width="2" stroke-linejoin="round"/>' },
+    peach: { name: '복숭숭', body: '<path d="M60 104c-24 0-40-16-40-38 0-20 16-36 34-36 3 0 5 2 6 4 1-2 3-4 6-4 18 0 34 16 34 36 0 22-16 38-40 38z" fill="#ffc2a8"/><path d="M60 36c-6 14-6 30 0 44" stroke="#f3a088" stroke-width="2.5" fill="none" stroke-linecap="round"/><ellipse cx="42" cy="50" rx="8" ry="5" fill="#fff" opacity=".5"/><path d="M62 30c8-10 20-10 26-4-8 8-18 8-26 4z" fill="#8fd6bd" stroke="#5fb79a" stroke-width="2"/>' },
+    cloud: { name: '뭉게', body: '<path d="M30 96c-14 0-22-10-22-22s10-22 22-20c2-16 14-26 30-26s28 10 30 26c12-2 22 8 22 20s-8 22-22 22z" fill="#fff" stroke="#bfe0f2" stroke-width="3"/><circle cx="96" cy="30" r="6" fill="#ffe08a"/>' }
+  };
+  const AVATAR_KEYS = Object.keys(AVATARS);
+  function avatarSVG(k, cls) {
+    const a = AVATARS[k] || AVATARS.gyul;
+    const face = '<g class="m-open"><circle cx="46" cy="66" r="4.5" fill="#5a4332"/><circle cx="74" cy="66" r="4.5" fill="#5a4332"/></g><g class="m-closed"><path d="M41 67q5 4 10 0M69 67q5 4 10 0" stroke="#5a4332" stroke-width="3" fill="none" stroke-linecap="round"/></g><path d="M54 76q6 6 12 0" stroke="#5a4332" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="37" cy="76" r="5" fill="#ffb3b8" opacity=".85"/><circle cx="83" cy="76" r="5" fill="#ffb3b8" opacity=".85"/>';
+    return '<svg class="' + (cls || 'av') + '" viewBox="0 0 120 120" aria-hidden="true">' + a.body + face + '</svg>';
+  }
+  let myAvatar = AVATAR_KEYS.includes(store.get('avatar', '')) ? store.get('avatar', '') : 'gyul';
+  window.addEventListener('data-synced', () => {
+    const k = store.get('avatar', ''); if (AVATAR_KEYS.includes(k) && k !== myAvatar) { myAvatar = k; document.querySelectorAll('.av-btn').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.k === k))); }
+    if (!$('jName').value) $('jName').value = store.get('name', '');
+    renderTotals();
+  });
+  (function buildPicker() {
+    const box = $('avatarPick');
+    AVATAR_KEYS.forEach((k) => {
+      const b = el('button', 'av-btn'); b.type = 'button'; b.setAttribute('role', 'radio'); b.dataset.k = k;
+      b.innerHTML = avatarSVG(k); b.append(el('span', null, AVATARS[k].name));
+      b.setAttribute('aria-checked', String(k === myAvatar));
+      b.addEventListener('click', () => {
+        myAvatar = k; store.set('avatar', k);
+        box.querySelectorAll('.av-btn').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.k === k)));
+      });
+      box.append(b);
+    });
+  })();
+
+
+  // ---------- 내 공부방 목록 (디스코드 서버처럼 한 번 만들거나 초대받으면 목록에서 바로 입장) ----------
+  const getRooms = () => (store.get('rooms', []) || []).filter((r) => r && /^[a-z0-9-]{6,24}$/.test(r.code || ''));
+  function saveRoom(code, title, mine) {
+    const list = getRooms(); const r = list.find((x) => x.code === code);
+    if (r) { if (title) r.title = String(title).slice(0, 30); if (mine) r.mine = true; r.last = Date.now(); }
+    else list.push({ code, title: String(title || '공부방').slice(0, 30), mine: !!mine, last: Date.now() });
+    list.sort((x, y) => (y.last || 0) - (x.last || 0));
+    store.set('rooms', list.slice(0, 20)); renderRooms();
+  }
+  let joinMine = false;
+  function renderRooms() {
+    const ul = $('roomList'); ul.textContent = '';
+    const list = getRooms();
+    if (!list.length) ul.append(el('li', 'hint', '아직 방이 없어요. 내 공부방을 만들거나, 친구가 보낸 초대 링크를 눌러 주세요.'));
+    list.forEach((r) => {
+      const li = el('li', 'room-item');
+      const tx = el('div', 'room-tx'); tx.append(el('b', null, r.title || '공부방'), el('small', null, r.mine ? '내가 만든 방 · 내가 방장' : '초대받은 방'));
+      const go = el('button', 'btn primary', '입장'); go.type = 'button';
+      go.addEventListener('click', () => { $('jRoom').value = r.code; $('jTitle').value = r.mine ? r.title : ''; joinMine = !!r.mine; $('joinForm').requestSubmit(); });
+      const del = el('button', 'del', '×'); del.type = 'button'; del.setAttribute('aria-label', '목록에서 빼기');
+      del.addEventListener('click', () => { store.set('rooms', getRooms().filter((x) => x.code !== r.code)); renderRooms(); });
+      li.append(tx, go, del); ul.append(li);
+    });
+  }
+  function randomCode(n) {
+    const abc = 'abcdefghijkmnpqrstuvwxyz23456789'; const b = crypto.getRandomValues(new Uint8Array(n || 14));
+    return Array.from(b, (x) => abc[x % abc.length]).join('');
+  }
+  $('newRoomBtn').addEventListener('click', () => {
+    if (!$('jName').value.trim()) { $('jMsg').textContent = '먼저 이름을 적어 주세요.'; $('jName').focus(); return; }
+    const title = ($('jTitle').value.trim() || $('jName').value.trim() + '의 공부방').slice(0, 30);
+    const code = randomCode();
+    saveRoom(code, title, true);
+    $('jRoom').value = code; $('jTitle').value = title; joinMine = true; $('joinForm').requestSubmit();
+  });
+  // 초대 링크(#invite=...)로 들어오면 방을 목록에 넣고 주소창에서 바로 지워요. # 뒤는 서버로 보내지지 않아요.
+  (function readInvite() {
+    const hp = new URLSearchParams(location.hash.slice(1));
+    const code = String(hp.get('invite') || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    if (code.length < 6) return;
+    const title = String(hp.get('title') || '초대받은 공부방').slice(0, 30);
+    saveRoom(code, title, false);
+    $('inviteNote').hidden = false; $('inviteNote').textContent = '💌 \'' + title + '\'에 초대받았어요! 이름을 적고 목록에서 입장을 눌러요.';
+  })();
+  renderRooms();
+
+  // ---------- 화상 타일 ----------
+  const tiles = {}; // key -> {box, video, nm, st, tm, noCam}
+  function addTile(key, name, stream, isMe) {
+    let t = tiles[key];
+    if (!t) {
+      const box = el('div', 'tile' + (isMe ? ' me' : ''));
+      box.title = '눌러서 크게 보기';
+      box.addEventListener('click', () => { const on = !box.classList.contains('big'); document.querySelectorAll('.tile.big').forEach((x) => x.classList.remove('big')); if (on) box.classList.add('big'); });
+      const video = el('video'); video.autoplay = true; video.playsInline = true; video.muted = !!isMe;
+      const noCam = el('div', 'noCam'); noCam.hidden = true;
+      const cap = el('div', 'cap');
+      const left = el('div'); const nm = el('div', 'nm'); const st = el('div', 'st');
+      left.append(nm, st);
+      const tm = el('div', 'tm num');
+      cap.append(left, tm);
+      box.append(video, noCam, cap);
+      $('grid').append(box);
+      t = tiles[key] = { box, video, nm, st, tm, noCam };
+    }
+    if (stream && t.video.srcObject !== stream) {
+      t.video.srcObject = stream;
+      t.video.play().catch(() => { // 브라우저가 소리 자동 재생을 막으면, 화면을 한 번 누를 때 다시 재생해요
+        $('netMsg').textContent = '다른 사람 소리가 안 들리면 화면을 한 번 눌러 주세요.';
+        document.addEventListener('click', () => { Object.values(tiles).forEach((x) => x.video.play().catch(() => {})); $('netMsg').textContent = ''; }, { once: true });
+      });
+    }
+    t.nm.textContent = name + (isMe ? ' (나)' : '');
+    if (isMe && t.av !== myAvatar) { t.noCam.innerHTML = avatarSVG(myAvatar); t.av = myAvatar; }
+    return t;
+  }
+  function removeTile(key) { const t = tiles[key]; if (t) { t.box.remove(); delete tiles[key]; } }
+
+  // ---------- PeerJS 연결 ----------
+  // 방 코드를 그대로 쓰지 않고 바꿔서(SHA-256) 중계 서버에도 방 코드가 드러나지 않게 해요.
+  async function roomId(code) {
+    try {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('mj-studyroom:' + code));
+      return 'mjsr-' + Array.from(new Uint8Array(buf)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'mjsr-' + h.toString(16) + code.length; }
+  }
+  async function startPeer() {
+    hostId = await roomId(me.room);
+    const p = new Peer(hostId, { debug: 1 });
+    p.on('open', () => { peer = p; isHost = true; onPeerReady(); });
+    p.on('error', (err) => {
+      if (err.type === 'unavailable-id') { p.destroy(); startGuest(); }
+      else showNet(err);
+    });
+  }
+  function startGuest() {
+    const p = new Peer({ debug: 1 });
+    p.on('open', () => {
+      peer = p; isHost = false; onPeerReady();
+      hostConn = p.connect(hostId, { reliable: true, metadata: { name: me.name } });
+      hostConn.on('open', () => { hostConn.send({ t: 'hello', info: myInfo(), did: deviceId() }); });
+      hostConn.on('data', onGuestData);
+      hostConn.on('close', () => { if (!ended) $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.'; });
+    });
+    p.on('error', showNet);
+  }
+  function onPeerReady() {
+    $('roomInfo').textContent = isHost ? '내가 방장' : '참가 중';
+    members[peer.id] = myInfo();
+    peer.on('call', (call) => {
+      // 허락받고 들어온 사람(참가자 목록에 있는 사람)의 영상 연결만 받아요.
+      let tries = 0;
+      const check = () => {
+        if (members[call.peer] || (!isHost && call.peer === hostId)) { call.answer(outStream()); wireCall(call); }
+        else if (++tries < 10) setTimeout(check, 500);
+        else { try { call.close(); } catch (e) {} }
+      };
+      check();
+    });
+    if (isHost) {
+      peer.on('connection', (conn) => {
+        conn.on('data', (msg) => onHostData(conn, msg));
+        conn.on('close', () => {
+          removeKnock(conn.peer);
+          const nm = members[conn.peer] && members[conn.peer].name;
+          delete conns[conn.peer]; delete members[conn.peer]; approved.delete(conn.peer); dropPeer(conn.peer); broadcast();
+          if (nm) sysChat(nm + '님이 나갔어요');
+        });
+      });
+    }
+    peer.on('disconnected', () => { $('netMsg').textContent = '중계 서버와 연결이 잠깐 끊겼어요. 다시 연결하는 중…'; try { peer.reconnect(); } catch (e) {} });
+    renderMembers();
+    if (window.studyMusic) setMusicUI();
+  }
+  function wireCall(call) {
+    calls[call.peer] = call;
+    const tune = () => tuneSenders(call.peerConnection);
+    setTimeout(tune, 1500); setTimeout(tune, 5000);
+    call.on('stream', (s) => {
+      tune();
+      const m = members[call.peer] || {};
+      addTile(call.peer, m.name || '참가자', s, false);
+      renderMembers();
+    });
+    call.on('close', () => dropPeer(call.peer));
+    call.on('error', () => dropPeer(call.peer));
+  }
+  function dropPeer(id) { if (calls[id]) { try { calls[id].close(); } catch (e) {} delete calls[id]; } removeTile(id); }
+
+  // 방장
+  // ---------- 방장: 입장 허락·내보내기·도배 막기 ----------
+  const approved = new Set();
+  function deviceId() { let d = store.get('did', ''); if (!/^[a-z0-9]{16}$/.test(d)) { d = randomCode(16); store.set('did', d); } return d; }
+  const trusted = () => store.get('trusted:' + me.room, []) || [];
+  const rate = {};
+  function tooFast(id) { // 5초에 메시지 8개 넘게 보내면 잠깐 무시해요
+    const now = Date.now(); const r = rate[id] = (rate[id] || []).filter((t) => now - t < 5000); r.push(now); return r.length > 8;
+  }
+  function admit(conn, info) {
+    approved.add(conn.peer); conns[conn.peer] = conn;
+    members[conn.peer] = info;
+    broadcast();
+    conn.send({ t: 'welcome', members, host: peer.id, title: roomTitle, chat: chatHist.slice(-30) });
+    sysChat(info.name + '님이 들어왔어요');
+    window.studyMusic.late().forEach((m) => conn.send(m));
+  }
+  function removeKnock(id) { const k = document.querySelector('.knock[data-id="' + CSS.escape(id) + '"]'); if (k) k.remove(); if (!$('knocks').children.length) $('knocks').hidden = true; }
+  function knock(conn, info, did) {
+    if (!store.get('approveJoin', true) || (did && trusted().includes(did))) { admit(conn, info); return; }
+    conn.send({ t: 'wait' });
+    const box = el('div', 'knock'); box.dataset.id = conn.peer;
+    box.append(el('span', null, '🔔 ' + info.name + '님이 들어오려고 해요'));
+    const ok = el('button', 'chip on', '들어오게 하기'); ok.type = 'button';
+    const no = el('button', 'chip', '거절'); no.type = 'button';
+    const rem = el('label', 'remember'); const rc = el('input'); rc.type = 'checkbox'; rc.checked = true; rem.append(rc, document.createTextNode(' 다음부터 바로 들어오게'));
+    ok.addEventListener('click', () => {
+      removeKnock(conn.peer);
+      if (rc.checked && did) { const l = trusted(); if (!l.includes(did)) { l.push(did); store.set('trusted:' + me.room, l.slice(-50)); } }
+      if (conn.open) admit(conn, info);
+    });
+    no.addEventListener('click', () => { removeKnock(conn.peer); try { conn.send({ t: 'denied' }); } catch (e) {} setTimeout(() => { try { conn.close(); } catch (e) {} }, 500); });
+    box.append(ok, no, rem); $('knocks').append(box); $('knocks').hidden = false;
+    chime(true);
+  }
+  function kick(id) {
+    const c = conns[id]; const nm = members[id] && members[id].name;
+    try { if (c) c.send({ t: 'kicked' }); } catch (e) {}
+    setTimeout(() => { try { if (c) c.close(); } catch (e) {} }, 300);
+    delete conns[id]; delete members[id]; approved.delete(id); dropPeer(id); broadcast();
+    if (nm) sysChat(nm + '님을 방장이 내보냈어요');
+  }
+  function onHostData(conn, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello') { if (!approved.has(conn.peer) && !document.querySelector('.knock[data-id="' + CSS.escape(conn.peer) + '"]')) knock(conn, cleanInfo(msg.info), /^[a-z0-9]{16}$/.test(String(msg.did || '')) ? msg.did : ''); return; }
+    if (!approved.has(conn.peer)) return; // 허락받기 전에는 아무것도 못 보내요
+    if (tooFast(conn.peer)) return;
+    if (msg.t === 'chat') {
+      const out = Object.assign(cleanChat(msg), { t: 'chat', from: conn.peer, sys: false, name: (members[conn.peer] || {}).name || '참가자' });
+      Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
+      addChat(out); return;
+    }
+    if (msg.t === 'music' || msg.t === 'msync' || msg.t === 'mstop') {
+      const out = msg.t === 'music' ? { t: 'music', url: String(msg.url || '').slice(0, 300), by: (members[conn.peer] || {}).name || '' }
+        : msg.t === 'mstop' ? { t: 'mstop', by: (members[conn.peer] || {}).name || '' }
+        : { t: 'msync', state: msg.state === 'pause' ? 'pause' : 'play', pos: +msg.pos || 0, vid: String(msg.vid || '').slice(0, 64), at: +msg.at || Date.now() };
+      Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
+      if (out.t === 'music') window.studyMusic.showShared(out); else if (out.t === 'msync') window.studyMusic.onSync(out); else window.studyMusic.onStop(out);
+      return;
+    }
+    if (msg.t === 'status') { members[conn.peer] = cleanInfo(msg.info); broadcast(); }
+  }
+  function broadcast() {
+    members[peer.id] = myInfo();
+    Object.values(conns).forEach((c) => { if (c.open) c.send({ t: 'members', members, title: roomTitle }); });
+    renderMembers();
+  }
+  // 참가자
+  function onGuestData(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (typeof msg.title === 'string') applyTitle(msg.title);
+    if (msg.t === 'chat') { addChat(msg); return; }
+    if (msg.t === 'wait') { $('netMsg').textContent = '방장이 입장을 허락하기를 기다리는 중이에요… 🔔'; return; }
+    if (msg.t === 'denied' || msg.t === 'kicked') {
+      ended = true;
+      $('netMsg').textContent = msg.t === 'denied' ? '방장이 입장을 허락하지 않았어요.' : '방장이 방에서 내보냈어요.';
+      try { peer.destroy(); } catch (e) {} Object.keys(tiles).forEach((k) => { if (k !== 'me') removeTile(k); });
+      return;
+    }
+    if (msg.t === 'welcome') {
+      $('netMsg').textContent = '';
+      if (Array.isArray(msg.chat)) msg.chat.slice(-30).forEach((x) => addChat(x, true));
+      setMembers(msg.members);
+      // 새로 들어온 사람이 기존 참가자 모두에게 영상 연결을 걸어요.
+      Object.keys(members).forEach((id) => {
+        if (id !== peer.id && !calls[id]) wireCall(peer.call(id, outStream()));
+      });
+    }
+    if (msg.t === 'members') setMembers(msg.members);
+    if (msg.t === 'music') window.studyMusic.showShared(msg);
+    if (msg.t === 'msync') window.studyMusic.onSync(msg);
+    if (msg.t === 'mstop') window.studyMusic.onStop(msg);
+  }
+  function setMembers(m) {
+    const next = {};
+    if (m && typeof m === 'object') Object.keys(m).forEach((id) => { next[String(id).slice(0, 80)] = cleanInfo(m[id]); });
+    Object.keys(tiles).forEach((k) => { if (k !== 'me' && !next[k]) dropPeer(k); });
+    members = next;
+    renderMembers();
+  }
+  function cleanInfo(i) {
+    i = i && typeof i === 'object' ? i : {};
+    const t = i.timer && typeof i.timer === 'object' ? i.timer : {};
+    return {
+      name: String(i.name || '참가자').slice(0, 20),
+      status: String(i.status || '').slice(0, 30),
+      cam: i.cam !== false,
+      avatar: AVATAR_KEYS.includes(i.avatar) ? i.avatar : 'gyul',
+      mic: !!i.mic,
+      away: Math.max(0, Math.min(864e5, +i.away || 0)),
+      awayAt: Date.now(),
+      sharing: !!i.sharing,
+      timer: { mode: t.mode === 'watch' ? 'watch' : 'pomo', phase: t.phase === 'break' ? 'break' : 'focus', running: !!t.running, endAt: +t.endAt || 0, remain: +t.remain || 0, startAt: +t.startAt || 0, acc: +t.acc || 0 }
+    };
+  }
+  function sendStatus() {
+    if (!peer) return;
+    if (isHost) broadcast();
+    else if (hostConn && hostConn.open) hostConn.send({ t: 'status', info: myInfo() });
+  }
+  function showNet(err) {
+    const map = { network: '인터넷 연결을 확인해 주세요.', 'peer-unavailable': '방에 들어가지 못했어요. 방 코드를 확인해 주세요.', 'browser-incompatible': '이 브라우저는 화상 연결을 지원하지 않아요. 크롬이나 사파리 최신 버전을 써 주세요.', 'server-error': '중계 서버에 문제가 있어요. 잠시 뒤 다시 들어와 주세요.' };
+    $('netMsg').textContent = map[err && err.type] || '연결 중 문제가 생겼어요. 새로고침해 주세요.';
+  }
+
+  // 참가자 타일 갱신 (1초마다 남은 시간 계산)
+  function renderMembers() {
+    if (!peer) return;
+    const all = Object.assign({}, members, { [peer.id]: myInfo() });
+    Object.keys(all).forEach((id) => {
+      const key = id === peer.id ? 'me' : id;
+      const t = tiles[key];
+      if (!t) return;
+      const m = all[id];
+      t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '') + (m.mic ? ' 🎙' : '');
+      if (t.av !== m.avatar) { t.noCam.innerHTML = avatarSVG(m.avatar); t.av = m.avatar; }
+      t.noCam.hidden = m.cam;
+      t.box.classList.toggle('sharing', !!m.sharing);
+      if (m.sharing) t.st.textContent = '화면 공유 중' + (m.status ? ' · ' + m.status : '');
+      t.st.textContent = m.status || (m.timer.running ? (m.timer.phase === 'break' ? '쉬는 중' : '집중 중') : '대기 중');
+      let sec = 0;
+      if (m.timer.mode === 'watch') sec = m.timer.acc + (m.timer.running ? (Date.now() - m.timer.startAt) / 1000 : 0);
+      else sec = m.timer.running ? (m.timer.endAt - Date.now()) / 1000 : m.timer.remain;
+      t.tm.textContent = fmt(sec);
+      if (m.sharing) t.st.textContent = '화면 공유 중' + (m.status ? ' · ' + m.status : '');
+      t.box.classList.toggle('focus', m.timer.running && m.timer.phase === 'focus');
+      t.box.classList.toggle('rest', m.timer.running && m.timer.phase === 'break');
+      t.noCam.classList.toggle('sleep', m.timer.phase === 'break');
+      if (isHost && key !== 'me' && !t.kick) {
+        t.kick = el('button', 'kick', '내보내기'); t.kick.type = 'button';
+        t.kick.addEventListener('click', (ev) => { ev.stopPropagation(); if (t.kick.dataset.sure) kick(id); else { t.kick.dataset.sure = '1'; t.kick.textContent = '정말 내보낼까요?'; setTimeout(() => { delete t.kick.dataset.sure; t.kick.textContent = '내보내기'; }, 3000); } });
+        t.box.append(t.kick);
+      }
+      const awayMs = key === 'me' ? (awaySince ? Date.now() - awaySince : 0) : (m.away ? m.away + (Date.now() - (m.awayAt || Date.now())) : 0);
+      t.box.classList.toggle('away', awayMs > 0);
+      if (awayMs > 0) t.st.textContent = '👀 딴짓 중 · ' + Math.max(1, Math.round(awayMs / 60000)) + '분째';
+    });
+    const n = Object.keys(tiles).length;
+    $('grid').dataset.n = String(Math.min(n, 3));
+    if (peer) $('roomInfo').textContent = (isHost ? '내가 방장' : '참가 중') + ' · ' + n + '명';
+  }
+
+
+
+  // ---------- 화면 공유 (PC 브라우저) ----------
+  let screenTrack = null;
+  function outStream() {
+    if (!screenTrack) return localStream;
+    return new MediaStream([screenTrack].concat(localStream ? localStream.getAudioTracks() : []));
+  }
+  function sendVideoTrack(track) {
+    Object.values(calls).forEach((c) => {
+      const pc = c.peerConnection; if (!pc) return;
+      pc.getSenders().filter((s) => s.track && s.track.kind === 'video').forEach((s) => { s.replaceTrack(track).then(() => tuneSenders(pc)).catch(() => {}); });
+    });
+  }
+  async function startShare() {
+    try {
+      const ds = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 }, width: { ideal: 1920 } }, audio: false });
+      screenTrack = ds.getVideoTracks()[0];
+      if (!screenTrack) return;
+      try { screenTrack.contentHint = 'text'; } catch (e) {}
+      screenTrack.addEventListener('ended', stopShare);
+      sendVideoTrack(screenTrack);
+      const t = tiles.me; if (t) { t.video.srcObject = new MediaStream([screenTrack]); t.box.classList.add('sharing'); }
+      $('shareBtn').textContent = '공유 끝내기'; $('shareBtn').classList.add('primary');
+      sendStatus(); renderMembers();
+    } catch (e) { $('netMsg').textContent = '화면 공유를 시작하지 못했어요. 공유할 화면을 고르고 "공유"를 눌러 주세요.'; }
+  }
+  function stopShare() {
+    if (!screenTrack) return;
+    try { screenTrack.stop(); } catch (e) {}
+    screenTrack = null;
+    const cam = localStream && localStream.getVideoTracks()[0];
+    if (cam) sendVideoTrack(cam);
+    const t = tiles.me; if (t) { t.video.srcObject = localStream; t.box.classList.remove('sharing'); t.video.play().catch(() => {}); }
+    $('shareBtn').textContent = '화면 공유'; $('shareBtn').classList.remove('primary');
+    sendStatus(); renderMembers();
+  }
+  if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) $('shareBtn').hidden = false; // 휴대폰 브라우저는 지원하지 않아 버튼을 숨겨요
+  $('shareBtn').addEventListener('click', () => { if (screenTrack) stopShare(); else startShare(); });
+
+
+  // ---------- 카메라 전환 (전면 ↔ 후면) ----------
+  // facing은 맨 위에서 정해요(입장 화면에서 고른 전면/후면)
+  async function updateFlipBtn() {
+    let many = false;
+    try { const ds = await navigator.mediaDevices.enumerateDevices(); many = ds.filter((d) => d.kind === 'videoinput').length >= 2; } catch (e) {}
+    $('flipBtn').hidden = !hasCam || !(many || isPhone);
+    $('flipBtn').textContent = facing === 'user' ? '후면 카메라로' : '전면 카메라로';
+    const t = tiles.me; if (t) t.box.classList.toggle('back', facing === 'environment');
+  }
+  $('flipBtn').addEventListener('click', async () => {
+    if (!hasCam) return;
+    const next = facing === 'user' ? 'environment' : 'user';
+    try {
+      const ns = await navigator.mediaDevices.getUserMedia({ video: Object.assign({}, VIDEO_HQ, { facingMode: { ideal: next } }) });
+      const nt = ns.getVideoTracks()[0]; if (!nt) return;
+      try { nt.contentHint = 'detail'; } catch (e) {}
+      const old = localStream.getVideoTracks()[0];
+      if (old) { localStream.removeTrack(old); old.stop(); }
+      localStream.addTrack(nt); nt.enabled = camOn; watchCam(nt);
+      if (!screenTrack) sendVideoTrack(nt);
+      facing = next;
+      const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
+      $('flipBtn').textContent = facing === 'user' ? '후면 카메라로' : '전면 카메라로'; store.set('facing', facing);
+    } catch (e) { $('netMsg').textContent = '카메라를 바꾸지 못했어요.'; }
+  });
+
+  // ---------- 채팅·이모티콘 ----------
+  const chatHist = [];
+  let unread = 0;
+  $('chatToggle').addEventListener('click', () => {
+    const f = $('chatBox').classList.toggle('folded'); unread = 0;
+    $('chatToggle').textContent = f ? '펼치기' : '접기';
+    if (!f) $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  });
+  const EMOJI = ['👍', '🔥', '💪', '👏', '☕', '😴', '🍊', '❤️'];
+  function cleanChat(m) {
+    m = m && typeof m === 'object' ? m : {};
+    const text = String(m.text || '').slice(0, 200);
+    return { from: String(m.from || '').slice(0, 80), name: String(m.name || '').slice(0, 20), text, react: !!m.react && EMOJI.includes(text), sys: !!m.sys, at: +m.at || Date.now() };
+  }
+  function addChat(m, quiet) {
+    m = cleanChat(m); if (!m.text) return;
+    chatHist.push(m); if (chatHist.length > 100) chatHist.shift();
+    const li = el('li', m.sys ? 'sys' : (m.from && peer && m.from === peer.id ? 'mine' : ''));
+    if (m.sys) li.textContent = m.text;
+    else {
+      const d = new Date(m.at);
+      li.append(el('b', null, m.name), el('span', m.react ? 'big' : null, m.text), el('small', null, pad(d.getHours()) + ':' + pad(d.getMinutes())));
+    }
+    const ul = $('chatLog'); ul.append(li);
+    while (ul.children.length > 100) ul.firstChild.remove();
+    ul.scrollTop = ul.scrollHeight;
+    if (m.react && !quiet) floatEmoji(m.from, m.text);
+    if (m.sys && !quiet) chime(/들어왔어요$/.test(m.text));
+    if (!m.sys && !quiet && !(peer && m.from === peer.id)) { // 다른 사람 메시지가 오면 '톡' 소리
+      ping();
+      if ($('chatBox').classList.contains('folded')) { unread++; $('chatToggle').textContent = '펼치기 (' + unread + ')'; }
+      try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(m.name + ': ' + m.text.slice(0, 40)); } catch (e) {}
+    }
+  }
+  function floatEmoji(from, emoji) {
+    const t = tiles[peer && from === peer.id ? 'me' : from]; if (!t) return;
+    const f = el('span', 'float', emoji); f.style.left = (20 + Math.random() * 60) + '%';
+    t.box.append(f); setTimeout(() => f.remove(), 2600);
+  }
+  function sendChat(text, react) {
+    if (!peer) { $('netMsg').textContent = '연결된 다음에 보낼 수 있어요.'; return; }
+    const m = { t: 'chat', from: peer.id, name: me.name, text: String(text).slice(0, 200), react: !!react, at: Date.now() };
+    addChat(m);
+    if (isHost) Object.values(conns).forEach((c) => { if (c.open) c.send(m); });
+    else if (hostConn && hostConn.open) hostConn.send(m);
+  }
+  function sysChat(text) { // 방장이 입장·퇴장 알림을 모두에게 보내요
+    const m = { t: 'chat', sys: true, text, at: Date.now() };
+    addChat(m); Object.values(conns).forEach((c) => { if (c.open) c.send(m); });
+  }
+  $('chatForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('chatIn').value.trim(); if (!v) return; sendChat(v, false); $('chatIn').value = ''; });
+  $('emojis').addEventListener('click', (e) => { const b = e.target.closest('.emo'); if (b) sendChat(b.textContent, true); });
+
+  // ---------- 카메라·마이크·나가기 ----------
+  let micOn = false, micDenied = false;
+  $('camBtn').addEventListener('click', () => {
+    if (!hasCam) { enableCam(); return; }
+    const vt = localStream.getVideoTracks()[0];
+    camOn = !camOn;
+    if (vt) vt.enabled = camOn;
+    $('camBtn').textContent = camOn ? '카메라 끄기' : '카메라 켜기';
+    sendStatus(); renderMembers();
+  });
+  async function enableCam() { // 카메라 없이 들어왔거나 끊긴 뒤에 다시 켜기
+    $('netMsg').textContent = '카메라 켜는 중…';
+    const ns = await openCam();
+    if (!ns) { $('netMsg').textContent = camFail; return; }
+    const nt = ns.getVideoTracks()[0]; try { nt.contentHint = 'detail'; } catch (e) {}
+    const old = localStream.getVideoTracks()[0];
+    if (old) { localStream.removeTrack(old); try { old.stop(); } catch (e) {} }
+    localStream.addTrack(nt); watchCam(nt);
+    hasCam = true; camOn = true;
+    if (!screenTrack) sendVideoTrack(nt);
+    const t = tiles.me; if (t && !screenTrack) { t.video.srcObject = localStream; t.video.play().catch(() => {}); t.box.classList.toggle('back', facing === 'environment'); }
+    $('camBtn').textContent = '카메라 끄기'; $('netMsg').textContent = '';
+    updateFlipBtn(); sendStatus(); renderMembers();
+  }
+  $('micBtn').addEventListener('click', () => {
+    const at = localStream && localStream.getAudioTracks()[0];
+    if (!at) { $('netMsg').textContent = '마이크를 쓸 수 없어요. 주소창 왼쪽 자물쇠(또는 aA) 버튼 → 마이크 "허용"으로 바꾼 뒤, 나가기 후 다시 들어와 주세요.'; return; }
+    micOn = !micOn; at.enabled = micOn;
+    $('micBtn').textContent = micOn ? '마이크 끄기' : '마이크 켜기';
+    $('micBtn').classList.toggle('primary', micOn);
+    $('netMsg').textContent = micOn ? '마이크가 켜졌어요. 다른 사람에게 내 목소리가 들려요.' : '';
+    sendStatus(); renderMembers();
+  });
+  $('leaveBtn').addEventListener('click', () => {
+    try { if (peer) peer.destroy(); } catch (e) {}
+    if (localStream) localStream.getTracks().forEach((t) => t.stop());
+    location.href = location.pathname;
+  });
+  $('copyLink').addEventListener('click', async () => {
+    // 링크의 # 뒤에 방 정보를 넣어요(서버로 보내지지 않음). 처음 들어올 땐 방장이 허락해야 해요.
+    const url = location.origin + location.pathname + '#invite=' + encodeURIComponent(me.room) + '&title=' + encodeURIComponent(roomTitle);
+    try { await navigator.clipboard.writeText(url); $('copyLink').textContent = '복사했어요!'; $('netMsg').textContent = '친구는 링크만 누르면 방이 목록에 생겨요. 처음 들어올 때는 내가 허락해야 들어와요. 믿을 수 있는 사람에게만 보내 주세요.'; }
+    catch (e) { $('netMsg').textContent = '초대 링크: ' + url; }
+    setTimeout(() => { $('copyLink').textContent = '초대 링크 복사'; }, 1800);
+  });
+
+
+  // ---------- 딴짓 감시: 집중 시간에 공부방 화면을 떠나면 모두에게 '딴짓 중'으로 보여요 ----------
+  let awaySince = 0;
+  $('watchAway').checked = store.get('watchAway', true);
+  $('watchAway').addEventListener('change', () => store.set('watchAway', $('watchAway').checked));
+  const watching = () => store.get('watchAway', true) && tm.running && (tm.mode === 'watch' || tm.phase === 'focus');
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (peer && watching()) { awaySince = Date.now(); sendStatus(); }
+    } else if (awaySince) {
+      const mins = Math.max(1, Math.round((Date.now() - awaySince) / 60000));
+      const k = 'away:' + todayKey(); store.set(k, (store.get(k, 0) || 0) + (Date.now() - awaySince) / 1000);
+      awaySince = 0; sendStatus(); renderMembers(); renderTotals();
+      $('netMsg').textContent = '👀 집중 시간에 ' + mins + '분 동안 공부방을 떠나 있었어요. 그 시간은 집중 시간에서 빠져요. 다시 집중! 🍊';
+      chime(false);
+      if (peer) sendChat(me.name + '님이 ' + mins + '분 딴짓하고 돌아왔어요 👀', false);
+    }
+  });
+
+  // ---------- 타이머 ----------
+  const T = store.get('timer', null) || {};
+  const tm = {
+    mode: T.mode === 'watch' ? 'watch' : 'pomo',
+    focusMin: T.focusMin || 25, breakMin: T.breakMin || 5,
+    phase: 'focus', running: false, endAt: 0, remain: (T.focusMin || 25) * 60,
+    startAt: 0, acc: 0
+  };
+  const todayKey = () => ymd(new Date());
+  let lastTick = Date.now();
+
+  function myInfo() {
+    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0,
+      timer: { mode: tm.mode, phase: tm.phase, running: tm.running, endAt: tm.endAt, remain: tm.remain, startAt: tm.startAt, acc: tm.acc } };
+  }
+  function saveTimerPrefs() { store.set('timer', { mode: tm.mode, focusMin: tm.focusMin, breakMin: tm.breakMin }); }
+  function addFocus(sec) {
+    const k = 'focus:' + todayKey();
+    store.set(k, (store.get(k, 0) || 0) + sec);
+    window.dispatchEvent(new CustomEvent('study-focus', { detail: { sec, subject: $('statusIn').value.trim().slice(0, 30) || '기타' } }));
+  }
+  function renderTotals() {
+    const sec = store.get('focus:' + todayKey(), 0) || 0;
+    const m = Math.floor(sec / 60);
+    $('total').textContent = m >= 60 ? Math.floor(m / 60) + '시간 ' + (m % 60) + '분' : m + '분';
+    $('pomoCount').textContent = store.get('pomo:' + todayKey(), 0) || 0;
+    const aw = Math.round((store.get('away:' + todayKey(), 0) || 0) / 60); $('awayTotal').textContent = aw ? ' · 딴짓 ' + aw + '분' : '';
+  }
+  function currentSec() {
+    if (tm.mode === 'watch') return tm.acc + (tm.running ? (Date.now() - tm.startAt) / 1000 : 0);
+    return tm.running ? Math.max(0, (tm.endAt - Date.now()) / 1000) : tm.remain;
+  }
+  function renderTimer() {
+    const s = currentSec();
+    $('clock').textContent = fmt(tm.mode === 'pomo' ? Math.ceil(s) : Math.floor(s));
+    $('phase').textContent = tm.mode === 'watch' ? '스톱워치' : (tm.phase === 'focus' ? '집중' : '휴식');
+    $('phase').classList.toggle('rest', tm.mode === 'pomo' && tm.phase === 'break');
+    $('startBtn').textContent = tm.running ? '일시정지' : (currentSec() > 0 && (tm.acc || tm.remain !== tm.focusMin * 60) ? '계속' : '시작');
+    $('presets').hidden = tm.mode === 'watch';
+    $('skipBtn').hidden = tm.mode === 'watch';
+    document.body.classList.toggle('focusing', tm.running && (tm.mode === 'watch' || tm.phase === 'focus'));
+    document.body.classList.toggle('resting', tm.mode === 'pomo' && tm.phase === 'break');
+    document.title = (tm.running ? $('clock').textContent + ' · ' : '') + roomTitle;
+  }
+  function setMode(mode) {
+    if (tm.running) toggle();
+    tm.mode = mode;
+    document.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+    reset(); saveTimerPrefs();
+  }
+  function toggle() {
+    unlockAudio();
+    if (tm.mode === 'watch') {
+      if (tm.running) { tm.acc += (Date.now() - tm.startAt) / 1000; tm.running = false; }
+      else { tm.startAt = Date.now(); tm.running = true; }
+    } else {
+      if (tm.running) { tm.remain = Math.max(0, (tm.endAt - Date.now()) / 1000); tm.running = false; }
+      else { tm.endAt = Date.now() + tm.remain * 1000; tm.running = true; }
+    }
+    lastTick = Date.now();
+    renderTimer(); sendStatus();
+  }
+  function reset() {
+    tm.running = false; tm.phase = 'focus'; tm.remain = tm.focusMin * 60; tm.acc = 0; tm.startAt = 0; tm.endAt = 0;
+    renderTimer(); sendStatus();
+  }
+  function nextPhase(auto) {
+    if (tm.phase === 'focus') {
+      if (auto) { const k = 'pomo:' + todayKey(); store.set(k, (store.get(k, 0) || 0) + 1); }
+      const n = store.get('pomo:' + todayKey(), 0) || 0;
+      tm.phase = 'break';
+      const breakMin = n > 0 && n % 4 === 0 ? tm.breakMin * 3 : tm.breakMin; // 4번째마다 긴 휴식
+      tm.remain = breakMin * 60;
+      tm.endAt = Date.now() + tm.remain * 1000; tm.running = true; // 휴식은 자동 시작
+      notify('집중 끝! 귤귤이랑 ' + breakMin + '분 쉬어요.');
+    } else {
+      tm.phase = 'focus'; tm.remain = tm.focusMin * 60; tm.running = false;
+      notify('휴식 끝! 시작 버튼을 눌러 다시 집중해요.');
+    }
+    renderTotals(); renderTimer(); sendStatus();
+  }
+
+  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $('presets').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    tm.focusMin = +b.dataset.f; tm.breakMin = +b.dataset.b;
+    document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === b));
+    reset(); saveTimerPrefs();
+  });
+  $('startBtn').addEventListener('click', toggle);
+  $('resetBtn').addEventListener('click', reset);
+  $('skipBtn').addEventListener('click', () => nextPhase(false));
+  let stTimer = 0;
+  $('statusIn').addEventListener('input', () => { clearTimeout(stTimer); stTimer = setTimeout(sendStatus, 600); });
+  document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', +c.dataset.f === tm.focusMin));
+  if (tm.mode === 'watch') document.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === 'watch')));
+
+  setInterval(() => {
+    const now = Date.now();
+    if (tm.running && (tm.mode === 'watch' || tm.phase === 'focus') && !document.hidden) addFocus((now - lastTick) / 1000);
+    lastTick = now;
+    if (tm.running && tm.mode === 'pomo' && tm.endAt <= now) nextPhase(true);
+    renderTimer(); renderMembers();
+    if (now % 15000 < 1000) renderTotals();
+  }, 1000);
+
+  // 알림음 + 브라우저 알림
+  let actx = null;
+  function ping() {
+    if (!actx) return;
+    const o = actx.createOscillator(), g = actx.createGain(); o.type = 'triangle'; o.frequency.value = 1046; o.connect(g); g.connect(actx.destination);
+    const t = actx.currentTime; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.start(t); o.stop(t + 0.2);
+  }
+  // 누가 들어오면 '띵동'(올라가는 소리), 나가면 내려가는 소리
+  function chime(up) {
+    if (!actx) return;
+    const notes = up ? [660, 880] : [660, 440];
+    notes.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+      const t = actx.currentTime + i * 0.18; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.start(t); o.stop(t + 0.4);
+    });
+  }
+  function unlockAudio() {
+    try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {}
+    if ('Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
+  }
+  function beep() {
+    if (!actx) return;
+    [0, 0.35, 0.7].forEach((d) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(actx.destination);
+      const t = actx.currentTime + d; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      o.start(t); o.stop(t + 0.3);
+    });
+  }
+  function notify(text) {
+    beep();
+    try { if ('Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification(roomTitle + ' 🍊', { body: text }); } catch (e) {}
+  }
+
+
+  // ---------- 음악 (유튜브 같이 듣기·볼륨 / 스포티파이 임베드) ----------
+  // 링크에서 영상·플리 id만 뽑아서 재생해요(다른 사이트 주소는 열지 않음).
+  const okId = (x) => /^[A-Za-z0-9_-]{5,64}$/.test(x || '');
+  function parseMusic(url) {
+    url = String(url || '').trim();
+    let u; try { u = new URL(url); } catch (e) { return null; }
+    const host = u.hostname.replace(/^www\.|^m\.|^music\./, '');
+    if (host === 'youtube.com' || host === 'youtu.be') {
+      const list = u.searchParams.get('list');
+      let v = host === 'youtu.be' ? u.pathname.slice(1) : u.searchParams.get('v');
+      if (!v && u.pathname.startsWith('/live/')) v = u.pathname.split('/')[2];
+      if (!v && u.pathname.startsWith('/shorts/')) v = u.pathname.split('/')[2];
+      if (okId(v) || okId(list)) return { kind: 'yt', v: okId(v) ? v : '', list: okId(list) ? list : '', url };
+    }
+    if (host === 'open.spotify.com') {
+      const m = u.pathname.match(/\/(playlist|album|track|show|episode)\/([A-Za-z0-9]{10,40})/);
+      if (m) return { kind: 'sp', src: 'https://open.spotify.com/embed/' + m[1] + '/' + m[2], url };
+    }
+    return null;
+  }
+  // 유튜브 플레이어 API는 처음 재생할 때 한 번만 불러와요.
+  let ytReady = null;
+  function loadYT() {
+    if (ytReady) return ytReady;
+    ytReady = new Promise((res) => {
+      if (window.YT && window.YT.Player) return res();
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(); };
+      const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.append(s);
+    });
+    return ytReady;
+  }
+  let nowMusic = null, yt = null, ytOk = false, isDJ = false, follow = false, pendingSync = null, lastMusicMsg = null, lastSync = null;
+  const vol = () => Math.max(0, Math.min(100, +$('volIn').value || 0));
+  $('volIn').value = String(store.get('vol', 60));
+  $('volIn').addEventListener('input', () => { store.set('vol', vol()); if (yt && ytOk) yt.setVolume(vol()); $('volVal').textContent = vol(); });
+  $('volVal').textContent = vol();
+  function setMusicUI() {
+    const playing = !!nowMusic;
+    $('stopMusic').hidden = !playing;
+    $('shareMusic').disabled = !playing || !peer || nowMusic.kind !== 'yt';
+    $('shareMusic').textContent = isDJ ? '공유 중 · 다시 맞추기' : '방에 같이 듣기';
+    $('volRow').hidden = !(playing && nowMusic.kind === 'yt');
+    $('followTag').hidden = !follow;
+  }
+  function destroyPlayer() {
+    try { if (yt) yt.destroy(); } catch (e) {}
+    yt = null; ytOk = false; $('player').textContent = ''; $('player').hidden = true;
+  }
+  async function playMusic(url, opts) {
+    opts = opts || {};
+    const m = parseMusic(url);
+    if (!m) { $('musicMsg').textContent = '유튜브나 스포티파이 링크만 재생할 수 있어요.'; return; }
+    destroyPlayer();
+    if (!opts.follow) { follow = false; }
+    if (!opts.keepDJ) isDJ = false;
+    nowMusic = m; store.set('music', url); $('player').hidden = false;
+    if (m.kind === 'sp') {
+      const f = document.createElement('iframe');
+      f.src = m.src; f.allow = 'autoplay; encrypted-media; clipboard-write'; f.title = '음악 플레이어'; f.style.height = '152px';
+      $('player').append(f);
+      $('musicMsg').textContent = '스포티파이는 같이 듣기와 볼륨 조절이 안 돼요(플레이어 안의 버튼을 써 주세요).';
+      setMusicUI(); return;
+    }
+    $('musicMsg').textContent = '불러오는 중…';
+    try { await loadYT(); } catch (e) { $('musicMsg').textContent = '유튜브를 불러오지 못했어요.'; return; }
+    const holder = document.createElement('div'); $('player').append(holder);
+    const vars = { autoplay: 1, playsinline: 1, rel: 0 };
+    if (m.list) { vars.listType = 'playlist'; vars.list = m.list; }
+    yt = new YT.Player(holder, {
+      height: '200', width: '100%', videoId: m.v || undefined, playerVars: vars,
+      events: {
+        onReady: () => { ytOk = true; yt.setVolume(vol()); if (pendingSync) { applySync(pendingSync); pendingSync = null; } else yt.playVideo(); $('musicMsg').textContent = follow ? '같이 듣는 중이에요.' : ''; },
+        onStateChange: (e) => { if (isDJ && (e.data === 1 || e.data === 2)) sendSync(); },
+        onError: () => { $('musicMsg').textContent = '이 영상은 다른 사이트에서 재생할 수 없게 막혀 있어요. 다른 링크를 써 주세요.'; }
+      }
+    });
+    setMusicUI();
+  }
+  // 같이 듣기: 공유한 사람(DJ)의 재생 상태를 보내고, 듣는 사람은 그 위치에 맞춰요.
+  function ytState() {
+    if (!yt || !ytOk) return null;
+    const d = yt.getVideoData ? yt.getVideoData() : {};
+    return { t: 'msync', state: yt.getPlayerState() === 2 ? 'pause' : 'play', pos: +yt.getCurrentTime() || 0, vid: okId(d && d.video_id) ? d.video_id : '', at: Date.now() };
+  }
+  function relay(msg) {
+    if (!peer) return;
+    if (isHost) { if (msg.t === 'music') lastMusicMsg = msg; else lastSync = msg; Object.values(conns).forEach((c) => { if (c.open) c.send(msg); }); }
+    else if (hostConn && hostConn.open) hostConn.send(msg);
+  }
+  function sendSync() { const s = ytState(); if (s) relay(s); }
+  function applySync(s) {
+    if (!yt || !ytOk || !s) return;
+    const want = s.pos + (s.state === 'play' ? Math.max(0, (Date.now() - s.at) / 1000) : 0);
+    const d = yt.getVideoData ? yt.getVideoData() : {};
+    if (s.vid && d && d.video_id && d.video_id !== s.vid) { yt.loadVideoById(s.vid, want); }
+    else if (Math.abs((+yt.getCurrentTime() || 0) - want) > 2) yt.seekTo(want, true);
+    if (s.state === 'pause') yt.pauseVideo(); else yt.playVideo();
+  }
+  function onSync(s) {
+    s = { t: 'msync', state: s.state === 'pause' ? 'pause' : 'play', pos: Math.max(0, +s.pos || 0), vid: okId(s.vid) ? s.vid : '', at: +s.at || Date.now() };
+    lastSync = s; // 마지막 위치는 누구나 기억해 둬요(같이 듣기를 누르면 바로 맞추려고)
+    if (follow) { if (ytOk) applySync(s); else pendingSync = s; }
+  }
+  setInterval(() => { if (isDJ && peer) sendSync(); }, 10000); // 10초마다 위치를 다시 맞춰요
+  $('musicForm').addEventListener('submit', (e) => { e.preventDefault(); playMusic($('musicIn').value); });
+  $('lofiBtn').addEventListener('click', () => { $('musicIn').value = 'https://www.youtube.com/watch?v=jfKfPfyJRdk'; playMusic($('musicIn').value); });
+  $('stopMusic').addEventListener('click', () => {
+    if (isDJ) relay({ t: 'mstop', by: me.name });
+    destroyPlayer(); nowMusic = null; isDJ = false; follow = false; $('musicMsg').textContent = ''; setMusicUI();
+  });
+  $('shareMusic').addEventListener('click', () => {
+    if (!nowMusic || !peer || nowMusic.kind !== 'yt') return;
+    isDJ = true; follow = false;
+    relay({ t: 'music', url: nowMusic.url, by: me.name });
+    setTimeout(sendSync, 300);
+    $('musicMsg').textContent = '방 사람들이 "같이 듣기"를 누르면 같은 곳부터 함께 들어요. 내가 멈추거나 넘기면 같이 바뀌어요.';
+    setMusicUI();
+  });
+  $('unfollow').addEventListener('click', () => { follow = false; $('musicMsg').textContent = '같이 듣기를 그만뒀어요. 음악은 계속 나와요.'; setMusicUI(); });
+  function showShared(msg) {
+    const m = parseMusic(msg && msg.url); if (!m) return;
+    if (isHost) lastMusicMsg = { t: 'music', url: m.url, by: msg.by };
+    isDJ = false; lastSync = null;
+    const box = $('sharedMusic'); box.textContent = '';
+    const tx = el('span', null, String(msg.by || '누군가').slice(0, 20) + '님이 음악을 같이 듣자고 해요 🎵');
+    const b = el('button', 'chip on', '같이 듣기'); b.type = 'button';
+    b.addEventListener('click', () => {
+      unlockAudio(); follow = true; $('musicIn').value = m.url;
+      pendingSync = lastSync;
+      playMusic(m.url, { follow: true }); box.hidden = true;
+    });
+    box.append(tx, b); box.hidden = false;
+  }
+  function onStop(msg) {
+    if (follow) { destroyPlayer(); nowMusic = null; follow = false; setMusicUI(); $('musicMsg').textContent = String(msg.by || '공유한 사람').slice(0, 20) + '님이 음악을 껐어요.'; }
+    $('sharedMusic').hidden = true;
+    if (isHost) { lastMusicMsg = null; lastSync = null; }
+  }
+  window.studyMusic = { showShared, onSync, onStop, late: () => (lastMusicMsg ? [lastMusicMsg, lastSync].filter(Boolean) : []) };
+  if (store.get('music', '')) $('musicIn').value = store.get('music', '');
+  setMusicUI();
+
+  $('clearTrusted').addEventListener('click', () => {
+    Object.keys(localStorage).filter((k) => k.startsWith('sr:trusted:')).forEach((k) => localStorage.removeItem(k));
+    $('clearTrusted').textContent = '지웠어요. 다음부터 다시 허락을 받아요';
+  });
+  window.addEventListener('room-title-change', (e) => {
+    if (peer && !isHost) { $('netMsg').textContent = '공부방 이름은 방장만 바꿀 수 있어요.'; return; }
+    applyTitle(e.detail);
+    if (peer && isHost) broadcast();
+  });
+  renderTimer(); renderTotals();
+  let dayNow = todayKey();
+  setInterval(() => { if (todayKey() !== dayNow) { dayNow = todayKey(); renderTotals(); } }, 60000);
+})();
