@@ -1,5 +1,5 @@
 // 앱 화면 파일을 저장해 두어 빠르게 열리게 해요. 영상 연결·AI는 인터넷이 필요해요.
-const CACHE = 'studyroom-v33';
+const CACHE = 'studyroom-v36';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

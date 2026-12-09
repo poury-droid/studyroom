@@ -112,7 +112,7 @@
   function defaultBlocks0(date) {
     const raw = S.daily.find((x) => x.d === date);
     if (raw && Array.isArray(raw.blocks) && !store.get('over:' + date, null)) { // 시간을 직접 정해 둔 날
-      return { type: raw.type, blocks: raw.blocks.filter((b) => Array.isArray(b) && b.length >= 3).map((b) => B(String(b[0]), String(b[1]), String(b[2]).slice(0, 60))) };
+      return { type: raw.type, blocks: raw.blocks.filter((b) => Array.isArray(b) && b.length >= 3).map((b) => B(String(b[0]), String(b[1]), String(b[2]).slice(0, 60), b[3] && typeof b[3] === 'object' ? { goal: num(b[3].goal), unit: UNITS.includes(b[3].unit) ? b[3].unit : '문제' } : undefined)) };
     }
     const p = basePlan(date);
     const squat = B('19:00', '19:10', '스쿼트 15개 × 3세트');
@@ -154,23 +154,31 @@
   // ---------- 시간표 화면 ----------
   let viewDate = today();
   let editing = null;
+  const amtMode = () => store.get('amtMode', true) !== false; // 시간보다 '한 양'으로 하루를 봐요
   function renderDay() {
     const t = today(), isToday = viewDate === t;
     const day = getDay(viewDate);
+    const AM = amtMode();
+    $('modeBtn').textContent = AM ? '⏰ 시간표로 보기' : '📋 공부한 양으로 보기';
+    $('addBlkBtn').textContent = AM ? '+ 할 일 추가' : '+ 시간 추가';
+    const work = day.blocks.filter((b) => !isRoutine(b));
+    const doneN = work.filter((b) => b.done).length;
+    $('amtSummary').hidden = !AM || !work.length;
+    $('amtSummary').textContent = '오늘 할 양 ' + doneN + ' / ' + work.length + ' 끝' + (work.length && doneN === work.length ? ' 🎉 다 했어요!' : '');
     $('dayLabel').textContent = md(viewDate) + (isToday ? ' 오늘' : '');
     $('dayNoteLine').textContent = [typeName[day.type] || '', day.note || ''].filter(Boolean).join(' · ');
-    $('delayBox').hidden = !isToday;
+    $('delayBox').hidden = !isToday || AM;
     const restBak = store.get('restBak:' + viewDate, null);
     $('restBtn').hidden = !isToday;
     if (!$('restBtn').dataset.armed) $('restBtn').textContent = restBak ? '쉬기 취소' : '오늘은 쉬기';
     const ol = $('blocks'); ol.textContent = '';
     if (!day.blocks.length) ol.append(el('li', 'hint', useBase() ? '이날은 시간표가 없어요. "+ 시간 추가"나 AI 도우미로 만들어 보세요.' : '아직 내 시간표가 없어요. "+ 시간 추가"로 직접 넣거나, AI 도우미의 "이번 주 시간표 새로 짜기"를 눌러 보세요.'));
     const n = nowMin();
-    day.blocks.forEach((b) => {
+    day.blocks.forEach((b, idx) => {
       const s = toMin(b.start), e = toMin(b.end);
-      const cur = isToday && n >= s && n < e, past = isToday && n >= e;
+      const cur = !AM && isToday && n >= s && n < e, past = AM ? viewDate < t : (isToday && n >= e);
       const li = el('li', 'blk' + (cur ? ' now' : '') + (past && !b.done ? ' late' : '') + (b.done ? ' done' : ''));
-      const time = el('div', 'bt-time num', b.start); time.append(el('small', null, b.end));
+      const time = AM ? el('div', 'bt-time num', String(idx + 1)) : el('div', 'bt-time num', b.start); if (!AM) time.append(el('small', null, b.end));
       const body = el('div', 'bt-body'); body.append(el('div', 'bt-task', b.task));
       if (cur) {
         const bar = el('div', 'bt-prog'); const i = el('i'); i.style.width = Math.round((n - s) / Math.max(1, e - s) * 100) + '%'; bar.append(i);
@@ -187,16 +195,18 @@
           const d2 = getDay(viewDate); const x = d2.blocks.find((y) => y.id === b.id); if (!x) return;
           const v = Math.max(0, Math.min(9999, Math.floor(+inp.value) || 0));
           if (x.book && x.unit === '쪽') moveBook(x.book, v - (x.amount || 0));
-          x.amount = v; if (x.goal && v >= x.goal) x.done = true;
+          const before = x.amount || 0; x.amount = v; if (x.goal && v >= x.goal) x.done = true;
+          if (v > before) window.dispatchEvent(new CustomEvent('amount-add', { detail: { id: viewDate + ':' + x.id, n: v - before, unit: x.unit, task: x.task } }));
           saveDay(viewDate, d2); renderDay(); renderLog();
         });
         const pct = Math.min(100, Math.round((b.amount || 0) / b.goal * 100));
         const bar = el('span', 'amt-bar'); const fi = el('i'); fi.style.width = pct + '%'; bar.append(fi);
         row.append(el('span', null, '한 만큼'), inp, el('span', 'num', '/ ' + b.goal + b.unit), bar);
+        if (AM) [1, 5].forEach((k) => { const pb = el('button', 'chip', '+' + k); pb.type = 'button'; pb.addEventListener('click', () => { inp.value = String((Math.floor(+inp.value) || 0) + k); inp.dispatchEvent(new Event('change')); }); row.append(pb); });
         body.append(row);
       }
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!b.done; cb.setAttribute('aria-label', b.task + ' 완료');
-      cb.addEventListener('change', () => { const d2 = getDay(viewDate); const x = d2.blocks.find((y) => y.id === b.id); if (x) { x.done = cb.checked; saveDay(viewDate, d2); } renderDay(); renderLog(); });
+      cb.addEventListener('change', () => { const d2 = getDay(viewDate); const x = d2.blocks.find((y) => y.id === b.id); if (x) { x.done = cb.checked; saveDay(viewDate, d2); if (x.done) window.dispatchEvent(new CustomEvent('block-done', { detail: { id: viewDate + ':' + x.id } })); } renderDay(); renderLog(); });
       const ed = el('button', 'del', '✎'); ed.type = 'button'; ed.setAttribute('aria-label', '고치기');
       ed.addEventListener('click', () => openForm(b));
       li.append(time, body, cb, ed); ol.append(li);
@@ -207,7 +217,7 @@
   let autoStatus = '';
   function syncStatus() {
     if (viewDate !== today()) return;
-    const n = nowMin(); const cur = getDay(today()).blocks.find((b) => n >= toMin(b.start) && n < toMin(b.end));
+    const n = nowMin(); const bl = getDay(today()).blocks; const cur = amtMode() ? bl.find((b) => !b.done && !isRoutine(b) && !b.carried) : bl.find((b) => n >= toMin(b.start) && n < toMin(b.end));
     const inp = $('statusIn'); if (!inp) return;
     if (cur && (!inp.value || inp.value === autoStatus) && inp.value !== cur.task.slice(0, 30)) { autoStatus = cur.task.slice(0, 30); inp.value = autoStatus; inp.dispatchEvent(new Event('input')); }
   }
@@ -223,9 +233,20 @@
     $('bUnit').value = b && UNITS.includes(b.unit) ? b.unit : '쪽';
     $('bBook').value = b && b.book ? b.book : '';
     $('bRange').value = b ? (b.range || '') : '';
+    if (amtMode() && !b) { // 양 모드: 시간은 맨 뒤에 알아서 붙여요
+      const last = getDay(viewDate).blocks.reduce((m, x) => Math.max(m, toMin(x.end) || 0), 0);
+      const st = Math.min(Math.max(last, 19 * 60 + 10), 23 * 60); $('bStart').value = hm(st); $('bEnd').value = hm(Math.min(st + 50, 23 * 60 + 59));
+    }
+    $('bTimes').hidden = amtMode();
     $('bDel').hidden = !b; $('blkForm').hidden = false; $('bTask').focus();
   }
   $('addBlkBtn').addEventListener('click', () => openForm(null));
+  // 게임 모드에서 오늘의 10문제를 다 풀면 시간표의 '오늘의 10문제'도 채워요
+  window.addEventListener('quiz-done', (e) => {
+    const t = today(); const d = getDay(t); const x = d.blocks.find((b) => /오늘의 10문제/.test(b.task) && !b.done);
+    if (!x) return; x.amount = Math.max(x.amount || 0, (e.detail && e.detail.n) || 10); x.done = true; saveDay(t, d); renderDay(); renderLog();
+  });
+  $('modeBtn').addEventListener('click', () => { store.set('amtMode', !amtMode()); renderDay(); });
   $('bCancel').addEventListener('click', () => { $('blkForm').hidden = true; });
   $('bDel').addEventListener('click', () => {
     const d = getDay(viewDate); d.blocks = d.blocks.filter((x) => x.id !== editing); saveDay(viewDate, d);
@@ -339,7 +360,7 @@
   }
   $('carryBtn').addEventListener('click', () => {
     const t = today(), n = nowMin();
-    const due = getDay(t).blocks.filter((b) => !b.done && !b.carried && !isRoutine(b) && toMin(b.end) <= n);
+    const due = getDay(t).blocks.filter((b) => !b.done && !b.carried && !isRoutine(b) && (amtMode() || toMin(b.end) <= n));
     if (!due.length) { $('aiMsg').textContent = '지금까지 못 한 일이 없어요. 잘하고 있어요! 🍊'; return; }
     const ds = carryList(due, t, t);
     renderDay(); renderTodos();
@@ -569,11 +590,11 @@
     return pick;
   }
   const SYSTEM = '너는 한국 취업·시험 준비생의 일정·공부 계획 비서야. 생활 패턴과 시험 일정을 지키면서 현실적인 시간 단위 계획을 짜고, 요청한 JSON 형식만 출력해.';
-  async function callGemini(key, prompt) {
+  async function callGemini(key, prompt, sys) {
     const model = await pickGeminiModel(key);
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192, temperature: 0.4 } })
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: sys || SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192, temperature: sys ? 0.7 : 0.4 } })
     });
     if (!res.ok) {
       if (res.status === 404) store.del('gemModel'); // 모델이 없어졌으면 다음에 다시 골라요
@@ -583,6 +604,24 @@
     const data = await res.json();
     return ((data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || []).map((x) => x.text || '').join('\n');
   }
+
+  // 게임 모드 퀴즈 등에서 쓰는 공용 AI 호출 (JSON 답을 돌려줘요)
+  window.studyAI = {
+    hasKey: () => !!(provider() === 'gemini' ? keyGet('gemKey') : keyGet('apiKey')),
+    async ask(prompt, sys) {
+      const prov = provider(); const key = prov === 'gemini' ? keyGet('gemKey') : keyGet('apiKey');
+      if (!key) throw new Error('설정에서 AI 키(Gemini 무료)를 넣으면 문제를 만들어 줘요.');
+      if (prov === 'gemini') return callGemini(key, prompt, sys);
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: store.get('model', 'claude-sonnet-5-5'), max_tokens: 4000, system: sys, messages: [{ role: 'user', content: prompt }] })
+      });
+      if (!res.ok) throw new Error(res.status === 401 ? 'API 키가 맞지 않아요.' : res.status === 429 ? '요청이 많아요. 잠시 뒤 다시 해 주세요.' : '요청 실패 (' + res.status + ')');
+      const data = await res.json(); addUsage(store.get('model', 'claude-sonnet-5-5'), data.usage);
+      return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+    }
+  };
 
   // ---------- AI 일정 도우미 ----------
   let draft = null;
@@ -723,7 +762,11 @@
   $('aiPresets').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (!b) return; $('aiIn').value = b.dataset.q; askAI(b.dataset.q); });
 
   // ---------- 내 계획 잠금 해제 ----------
-  function showUnlock() { $('unlockBox').hidden = !(useBase() && locked()); }
+  function showUnlock() {
+    const E = window.SCHEDULE_ENC; const stale = useBase() && E && E.ver && RAW.version && RAW.version < E.ver;
+    $('unlockBox').hidden = !(useBase() && (locked() || stale));
+    if (stale) $('unlockBox').querySelector('p').textContent = '🍊 새 계획이 올라왔어요. 계획 비밀번호를 한 번 더 넣으면 바뀌어요.';
+  }
   $('unlockForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const pw = $('unlockIn').value; if (!pw) return;

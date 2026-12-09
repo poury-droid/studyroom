@@ -8,7 +8,7 @@
 <title>귤귤 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=33">
+<link rel="stylesheet" href="style.css?v=36">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -60,10 +60,9 @@
       <label class="row"><input type="checkbox" id="jCam" checked> 카메라 켜고 들어가기</label>
       <label class="facing">휴대폰 카메라 <select id="jFacing"><option value="user">전면 (내 얼굴)</option><option value="environment">후면 (책상·노트)</option></select></label>
       <section class="my-rooms">
-        <h2>내 공부방</h2>
+        <h2>공부방</h2>
         <p class="invite-note" id="inviteNote" hidden></p>
         <ul id="roomList" class="room-list"></ul>
-        <button type="button" class="btn primary wide" id="newRoomBtn">+ 내 공부방 만들기</button>
       </section>
       <details id="manualBox" class="manual">
         <summary>방 코드로 직접 들어가기</summary>
@@ -74,7 +73,7 @@
       </details>
       <p class="hint" id="jMsg"></p>
     </form>
-    <p class="hint">내 공부방을 만들면 내가 방장이에요. '초대 링크 복사'로 친구를 부르면, 친구는 링크만 누르면 방이 목록에 생겨요. 방장이 나가면 방이 닫히니 방장은 창을 켜 두세요.</p>
+    <p class="hint">🏠 내 서버는 늘 같은 방이에요. '초대 링크'를 친구에게 한 번만 보내면, 친구는 다음부터 목록에서 바로 들어와요. 내가 없어도 먼저 온 친구가 방을 열어요.</p>
   </div>
 </section>
 
@@ -153,6 +152,35 @@
         <label class="row watch"><input type="checkbox" id="watchAway"> 딴짓 감시 (집중 중 다른 앱·탭으로 가면 모두에게 알려요)</label>
       </section>
 
+      <!-- 게임 모드 -->
+      <section class="panel game" id="gamePanel">
+        <div class="g-nb" id="gNb">
+          <button type="button" class="g-nb-av" id="gNbAv" aria-label="이웃 친구 쓰다듬기"></button>
+          <div class="g-say"><small id="gNbName"></small><p id="gSay">…</p></div>
+        </div>
+        <div class="g-top">
+          <div><b id="gLv">Lv.1 귤 씨앗</b><small id="gTodayXp">오늘 0 XP</small></div>
+          <span class="g-fire" id="gFire">🔥 0일</span>
+        </div>
+        <div class="g-bar"><i id="gBar"></i></div>
+        <p class="hint"><span id="gXp"></span> · <span id="gFireHint"></span></p>
+        <div class="g-check" id="gCheck" hidden>
+          <b>⏰ 방금 집중한 시간, 뭐 했어요?</b>
+          <form id="gCheckForm" class="todo-add"><input id="gCheckIn" maxlength="80" placeholder="예: 응용수리 12문제, 4개 틀림"><button class="btn primary" type="submit">인정받기</button></form>
+          <p class="hint" id="gCheckMsg"></p>
+          <button class="chip" id="gCheckSkip" type="button">솔직히 딴짓했어요</button>
+        </div>
+        <h3 class="sub-h">오늘의 퀘스트</h3>
+        <ul id="gQuests" class="g-quests"></ul>
+        <h3 class="sub-h">오늘의 10문제 <small class="hint">과목을 고르면 시작해요</small></h3>
+        <div id="gSubjects" class="g-subj"></div>
+        <div id="gQuiz" class="g-quiz" hidden></div>
+        <p class="hint">AI가 만든 문제는 가끔 틀릴 수 있어요. 이상하면 교재로 한 번 확인해요. 타이머만 켜 두면 XP가 안 쌓여요. 문제를 풀고 한 양을 적어야 쌓여요.</p>
+        <h3 class="sub-h">오늘 체크인</h3>
+        <ul id="gChecks" class="g-checks"></ul>
+        <div class="g-toast" id="gToast" hidden></div>
+      </section>
+
       <!-- 음악 -->
       <section class="panel">
         <h2>음악</h2>
@@ -180,6 +208,8 @@
           <button class="chip" id="dayNext" type="button" aria-label="다음 날">▶</button>
         </div>
         <p class="hint" id="dayNoteLine"></p>
+        <p class="amt-sum" id="amtSummary" hidden></p>
+        <button class="chip mode-btn" id="modeBtn" type="button">⏰ 시간표로 보기</button>
         <div id="unlockBox" class="unlock" hidden>
           <p>🔒 내 계획이 잠겨 있어요. 계획 비밀번호를 넣으면 이 기기에서 열려요.</p>
           <form id="unlockForm" class="todo-add"><input id="unlockIn" type="password" autocomplete="current-password" placeholder="계획 비밀번호"><button class="btn primary" type="submit">열기</button></form>
@@ -199,7 +229,7 @@
         </div>
         <form id="blkForm" class="blk-form" hidden>
           <input type="hidden" id="bId">
-          <div class="two"><label>시작<input type="time" id="bStart" required></label><label>끝<input type="time" id="bEnd" required></label></div>
+          <div class="two" id="bTimes"><label>시작<input type="time" id="bStart" required></label><label>끝<input type="time" id="bEnd" required></label></div>
           <label>할 일<input id="bTask" maxlength="60" required placeholder="예: 독끝 수리 자료해석"></label>
           <div class="three"><label>목표 분량<input type="number" id="bGoal" min="0" max="9999" inputmode="numeric" placeholder="30"></label>
             <label>단위<select id="bUnit"><option>쪽</option><option>문제</option><option>회</option><option>Day</option><option>강</option><option>세트</option></select></label>
@@ -286,6 +316,7 @@
       <span class="pw"><input id="sPlanPw" type="password" autocomplete="off" placeholder="계획 비밀번호"><button type="button" class="chip" id="sPlanBtn">불러오기</button></span></label>
     <p class="hint" id="sPlanMsg"></p>
     <button type="button" class="chip" id="lockPlanBtn">이 기기에서 내 계획 지우기 (다시 열려면 비밀번호)</button>
+    <button type="button" class="chip" id="newInvite">내 서버 초대 링크 새로 바꾸기 (링크가 새어 나갔을 때)</button>
     <button type="button" class="chip" id="clearTrusted">바로 들어오게 한 친구 목록 지우기</button>
     <label class="row"><input type="checkbox" id="sApprove"> 새로 들어오는 사람은 내가 허락하기 (방장일 때)</label>
     <label class="row"><input type="checkbox" id="sRemember"> AI 키를 이 기기에 기억하기 <small class="hint">(끄면 창을 닫을 때 지워져요)</small></label>
@@ -295,13 +326,14 @@
   </form>
 </dialog>
 
-<script src="lock.js?v=33"></script>
-<script src="config.js?v=33"></script>
+<script src="lock.js?v=36"></script>
+<script src="config.js?v=36"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.enc.js?v=33"></script>
-<script src="app.js?v=33"></script>
-<script src="planner.js?v=33"></script>
-<script src="sync.js?v=33"></script>
+<script src="schedule-data.enc.js?v=36"></script>
+<script src="app.js?v=36"></script>
+<script src="planner.js?v=36"></script>
+<script src="game.js?v=36"></script>
+<script src="sync.js?v=36"></script>
 </body>
 </html>
