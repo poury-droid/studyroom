@@ -306,7 +306,9 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .manual[open]{display:flex;flex-direction:column;gap:12px}
 .knock .remember{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--mute)}
 .knock .remember input{width:16px;height:16px;min-height:0}
-.room-item.home{background:var(--mint-soft)}
+.room-item.home{background:var(--mint-soft);flex-wrap:wrap}
+.room-code{display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex-basis:100%;font-size:14px;color:var(--mute)}
+.room-code code{font-size:15px;color:var(--ink);user-select:all;overflow-wrap:anywhere}
 .room-item .btn{white-space:nowrap}
 .amt-sum{font-family:Jua,sans-serif;font-size:18px;margin:4px 0 8px;color:var(--ink)}
 .mode-btn{margin-bottom:8px}
