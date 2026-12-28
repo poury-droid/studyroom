@@ -8,7 +8,7 @@
 <title>귤귤 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=37">
+<link rel="stylesheet" href="style.css?v=38">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -302,6 +302,16 @@
   </div>
 </main>
 
+<!-- 사진 찍기 -->
+<div id="snapBar" class="snap-bar" role="status" hidden></div>
+<dialog id="snapBox" class="settings snap-box" aria-label="찍은 사진">
+  <div id="snapList" class="snap-list"></div>
+  <p class="hint" id="snapHint"></p>
+  <label class="row" id="snapAutoRow"><input type="checkbox" id="snapAuto" checked> 다음부터 찍을 때마다 이 폴더에 자동 저장</label>
+  <p class="hint" id="snapMsg" role="status"></p>
+  <div class="snap-act"><button type="button" class="btn primary" id="snapFolder">📁 폴더에 저장</button><button type="button" class="btn" id="snapSave">내려받기</button><button type="button" class="btn" id="snapShare" hidden>공유</button><button type="button" class="btn" id="snapClose">닫기</button></div>
+</dialog>
+
 <dialog id="settings" class="settings">
   <form method="dialog" id="setForm">
     <h2>설정</h2>
@@ -319,6 +329,14 @@
     <button type="button" class="chip" id="lockPlanBtn">이 기기에서 내 계획 지우기 (다시 열려면 비밀번호)</button>
     <button type="button" class="chip" id="newInvite">내 서버 초대 링크 새로 바꾸기 (링크가 새어 나갔을 때)</button>
     <button type="button" class="chip" id="clearTrusted">바로 들어오게 한 친구 목록 지우기</button>
+    <div class="snap-set" id="snapSet" role="group" aria-label="사진 저장 방법">
+      <span>📸 사진 찍을 때 저장 <small class="hint">누르면 바로 바뀌어요</small></span>
+      <button type="button" class="chip" data-mode="collect">모아서 한 번에</button>
+      <button type="button" class="chip" data-mode="download">찍을 때마다 내려받기</button>
+      <button type="button" class="chip" data-mode="folder">📁 찍을 때마다 내 폴더에</button>
+      <p class="hint" id="snapSetMsg" role="status"></p>
+      <p class="hint" id="snapSetFolder">다운로드·바탕화면·문서 폴더 자체는 브라우저가 막으니, 그 안에 새 폴더를 만들어 골라요.</p>
+    </div>
     <label class="row"><input type="checkbox" id="sApprove"> 새로 들어오는 사람은 내가 허락하기 (방장일 때)</label>
     <label class="row"><input type="checkbox" id="sRemember"> AI 키를 이 기기에 기억하기 <small class="hint">(끄면 창을 닫을 때 지워져요)</small></label>
     <label>내 생활 패턴 <small class="hint">AI가 계획 짤 때 지켜요</small><textarea id="sLife" rows="4" placeholder="예: 평일 9~18시 회사, 저녁 8시부터 공부 가능, 토요일 오전만 공부, 일요일 쉼. 준비 시험: 토익(1/10), 컴활 2급. 교재: 해커스 토익 RC"></textarea></label>
@@ -327,14 +345,15 @@
   </form>
 </dialog>
 
-<script src="lock.js?v=37"></script>
-<script src="config.js?v=37"></script>
+<script src="lock.js?v=38"></script>
+<script src="config.js?v=38"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.enc.js?v=37"></script>
-<script src="app.js?v=37"></script>
-<script src="planner.js?v=37"></script>
-<script src="game.js?v=37"></script>
-<script src="sync.js?v=37"></script>
+<script src="schedule-data.enc.js?v=38"></script>
+<script src="app.js?v=38"></script>
+<script src="snap.js?v=38"></script>
+<script src="planner.js?v=38"></script>
+<script src="game.js?v=38"></script>
+<script src="sync.js?v=38"></script>
 </body>
 </html>

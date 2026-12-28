@@ -290,9 +290,10 @@
       left.append(nm, st);
       const tm = el('div', 'tm num');
       cap.append(left, tm);
-      box.append(video, noCam, cap);
+      const snap = snapButton(key);
+      box.append(video, noCam, cap, snap);
       $('grid').append(box);
-      t = tiles[key] = { box, video, nm, st, tm, noCam, at: Date.now() };
+      t = tiles[key] = { box, video, nm, st, tm, noCam, snap, at: Date.now() };
     }
     if (stream && t.video.srcObject !== stream) {
       t.video.srcObject = stream;
@@ -359,6 +360,7 @@
     hostConn.on('data', onGuestData);
     hostConn.on('close', () => {
       if (conn !== hostConn) return; // 이미 새로 연결했으면 옛 연결은 무시해요
+      if (window.studySnap) window.studySnap.endAll(); // 목록에서 방장을 빼기 전에 끝내야 '방장이 나갔어요' 안내를 덮지 않아요
       members = without(members, hostId); dropPeer(hostId); renderMembers();
       if (!ended && !admitted && !mayHost()) waitOwner(p);
       else if (!ended) $('netMsg').textContent = '방장이 나가서 방이 닫혔어요. 새로고침하면 새 방장으로 다시 열 수 있어요.';
@@ -384,7 +386,7 @@
         conn.on('data', (msg) => onHostData(conn, msg));
         setTimeout(() => { if (!approved.has(conn.peer) && !knockBox(conn.peer)) { try { conn.close(); } catch (e) {} } }, HELLO_WAIT_MS);
         conn.on('close', () => {
-          removeKnock(conn.peer);
+          removeKnock(conn.peer); endSnap(conn.peer);
           const nm = members[conn.peer] && members[conn.peer].name;
           delete conns[conn.peer]; delete members[conn.peer]; approved.delete(conn.peer); owners.delete(conn.peer); dropPeer(conn.peer); broadcast();
           if (nm) sysChat(nm + '님이 나갔어요');
@@ -460,16 +462,26 @@
     delete conns[id]; delete members[id]; approved.delete(id); owners.delete(id); dropPeer(id); broadcast();
     if (nm) sysChat(nm + '님을 방장이 내보냈어요');
   }
+  // 도배 막기에 걸린 상태(카메라 끔, 화면 공유 등)는 버리지 않고 마지막 것만 잠시 뒤에 반영해요. 버리면 카메라를 꺼도 계속 찍힐 수 있어요.
+  const LATE_STATUS_MS = 1500;
+  const lateInfo = new Map();
+  function setStatus(id, info) { lateInfo.delete(id); members[id] = cleanInfo(info); broadcast(); }
+  function lateStatus(id, info) {
+    if (!lateInfo.has(id)) setTimeout(() => { if (lateInfo.has(id) && approved.has(id)) setStatus(id, lateInfo.get(id)); lateInfo.delete(id); }, LATE_STATUS_MS);
+    lateInfo.set(id, info);
+  }
   function onHostData(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'hello') { if (!approved.has(conn.peer) && !knockBox(conn.peer)) knock(conn, cleanInfo(msg.info), /^[a-z0-9]{16}$/.test(String(msg.did || '')) ? msg.did : '', msg.owner === true); return; }
     if (!approved.has(conn.peer)) return; // 허락받기 전에는 아무것도 못 보내요
-    if (tooFast(conn.peer)) return;
+    if (msg.t === 'snapend') { endSnap(conn.peer); return; } // 촬영 알림이 화면에 남지 않게 도배 막기보다 먼저 처리해요
+    if (tooFast(conn.peer)) { if (msg.t === 'status') lateStatus(conn.peer, msg.info); return; }
     if (msg.t === 'chat') {
       const out = Object.assign(cleanChat(msg), { t: 'chat', from: conn.peer, sys: false, name: (members[conn.peer] || {}).name || '참가자' });
       Object.values(conns).forEach((c) => { if (c.open && c !== conn) c.send(out); });
       addChat(out); return;
     }
+    if (msg.t === 'snap') { startSnap(conn.peer, String(msg.id || '')); return; }
     if (msg.t === 'music' || msg.t === 'msync' || msg.t === 'mstop') {
       const out = msg.t === 'music' ? { t: 'music', url: String(msg.url || '').slice(0, 300), by: (members[conn.peer] || {}).name || '' }
         : msg.t === 'mstop' ? { t: 'mstop', by: (members[conn.peer] || {}).name || '' }
@@ -478,7 +490,7 @@
       if (out.t === 'music') window.studyMusic.showShared(out); else if (out.t === 'msync') window.studyMusic.onSync(out); else window.studyMusic.onStop(out);
       return;
     }
-    if (msg.t === 'status') { members[conn.peer] = cleanInfo(msg.info); broadcast(); }
+    if (msg.t === 'status') setStatus(conn.peer, msg.info);
   }
   function broadcast() {
     members[peer.id] = myInfo();
@@ -512,6 +524,7 @@
       });
     }
     if (msg.t === 'members') setMembers(msg.members);
+    if ((msg.t === 'snap' || msg.t === 'snapend') && admitted) onSnap({ t: msg.t, from: String(msg.from || ''), id: String(msg.id || ''), by: String(msg.by || '참가자').slice(0, 20) });
     if (msg.t === 'music') window.studyMusic.showShared(msg);
     if (msg.t === 'msync') window.studyMusic.onSync(msg);
     if (msg.t === 'mstop') window.studyMusic.onStop(msg);
@@ -541,6 +554,7 @@
       away: Math.max(0, Math.min(864e5, +i.away || 0)),
       awayAt: Date.now(),
       sharing: !!i.sharing,
+      snap: !!i.snap,
       timer: { mode: t.mode === 'watch' ? 'watch' : 'pomo', phase: t.phase === 'break' ? 'break' : 'focus', running: !!t.running, endAt: +t.endAt || 0, remain: +t.remain || 0, startAt: +t.startAt || 0, acc: +t.acc || 0 }
     };
   }
@@ -579,6 +593,7 @@
       t.box.classList.toggle('focus', m.timer.running && m.timer.phase === 'focus');
       t.box.classList.toggle('rest', m.timer.running && m.timer.phase === 'break');
       t.noCam.classList.toggle('sleep', m.timer.phase === 'break');
+      t.snap.hidden = !(snapOk(key) && t.video.videoWidth);
       if (isHost && key !== 'me' && !t.kick) {
         t.kick = el('button', 'kick', '내보내기'); t.kick.type = 'button';
         t.kick.addEventListener('click', (ev) => { ev.stopPropagation(); if (t.kick.dataset.sure) kick(id); else { t.kick.dataset.sure = '1'; t.kick.textContent = '정말 내보낼까요?'; setTimeout(() => { delete t.kick.dataset.sure; t.kick.textContent = '내보내기'; }, 3000); } });
@@ -593,9 +608,51 @@
     $('grid').dataset.n = String(Math.min(n, 3));
     const host = !isHost && members[hostId] ? ' · 방장 ' + members[hostId].name : '';
     $('roomInfo').textContent = (isHost ? '내가 방장' : '참가 중') + host + ' · ' + n + '명';
+    if (window.studySnap) window.studySnap.check(); // 찍히던 사람이 카메라를 끄거나 나가면 바로 끝내요
   }
 
 
+
+  // ---------- 사진 찍기 (촬영 화면과 저장은 snap.js) ----------
+  // 카메라가 켜져 있고 화면 공유 중이 아닌 사람만 찍을 수 있어요. m.snap은 촬영 알림을 보여줄 수 있는 버전이라는 뜻이에요.
+  const infoOf = (key) => (key === 'me' ? myInfo() : members[key] || {});
+  const canAnnounce = () => isHost || !!(members[hostId] || {}).snap; // 방장이 알려 줄 수 있어야 해요(허락 전이거나 방장이 예전 버전이면 안 돼요)
+  const snapOk = (key) => { const m = infoOf(key); return !!(window.studySnap && canAnnounce() && tiles[key] && m.snap && m.cam && !m.sharing); };
+  const snapping = new Map(); // 방장: 지금 찍고 있는 사람 → 찍히는 사람
+  const ASK_MS = 5000;
+  let asked = { id: '', at: 0 }; // 내가 방금 누른 촬영만 시작해요. 방장이 보낸 알림만으로 내 기기에 사진이 저장되면 안 돼요.
+  function onSnap(msg) {
+    if (!window.studySnap) return;
+    if (msg.t === 'snapend') { window.studySnap.end(msg.from); return; }
+    const shooting = msg.from === peer.id, key = msg.id === peer.id ? 'me' : msg.id;
+    if (shooting) { if (msg.id !== asked.id || Date.now() - asked.at > ASK_MS) return; asked = { id: '', at: 0 }; }
+    window.studySnap.begin({ from: msg.from, id: msg.id, by: msg.by, who: infoOf(key).name || '참가자', isMe: key === 'me',
+      leave: () => { if (camOn) $('camBtn').click(); },
+      getVideo: shooting ? () => (snapOk(key) ? tiles[key].video : null) : null,
+      stop: () => sendSnap({ t: 'snapend' }) });
+  }
+  function tellSnap(out) { Object.values(conns).forEach((c) => { if (c.open) c.send(out); }); onSnap(out); }
+  function startSnap(from, id) { // 방장이 모두에게 동시에 알려요. 찍는 사람도 이 알림을 받아야 찍혀요.
+    if (!members[id] || !members[from] || snapping.get(from) === id) return;
+    snapping.set(from, id); tellSnap({ t: 'snap', from, id, by: members[from].name });
+  }
+  function endSnap(from) { if (snapping.delete(from)) tellSnap({ t: 'snapend', from }); }
+  function sendSnap(msg) {
+    if (isHost) { if (msg.t === 'snap') startSnap(peer.id, msg.id); else endSnap(peer.id); }
+    else if (admitted && hostConn && hostConn.open) hostConn.send(msg);
+  }
+  async function askSnap(key) {
+    if (!peer || !snapOk(key)) return;
+    const id = key === 'me' ? peer.id : key;
+    if (window.studySnap.press(id)) return;
+    await window.studySnap.ready();
+    asked = { id, at: Date.now() }; sendSnap({ t: 'snap', id });
+  }
+  function snapButton(key) {
+    const b = el('button', 'snap-btn', '📸 찍기'); b.type = 'button'; b.hidden = true;
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); askSnap(key); });
+    return b;
+  }
 
   // ---------- 화면 공유 (PC 브라우저) ----------
   let screenTrack = null;
@@ -791,7 +848,7 @@
   let lastTick = Date.now();
 
   function myInfo() {
-    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0, lv: window.studyGame ? window.studyGame.level() : 0, fire: window.studyGame ? window.studyGame.streak() : 0,
+    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, snap: !!window.studySnap, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0, lv: window.studyGame ? window.studyGame.level() : 0, fire: window.studyGame ? window.studyGame.streak() : 0,
       timer: { mode: tm.mode, phase: tm.phase, running: tm.running, endAt: tm.endAt, remain: tm.remain, startAt: tm.startAt, acc: tm.acc } };
   }
   function saveTimerPrefs() { store.set('timer', { mode: tm.mode, focusMin: tm.focusMin, breakMin: tm.breakMin }); }
