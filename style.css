@@ -57,25 +57,85 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .join-card label.row input{width:22px;height:22px;min-height:0;accent-color:var(--orange)}
 
 /* 방 */
-.room{padding:18px max(3vw,14px) 32px;max-width:1400px;margin:0 auto}
+.room{padding:18px clamp(14px,2vw,32px) 32px}
 .top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
 .brand{display:flex;align-items:center;gap:10px}
 .title{font-size:clamp(26px,3vw,34px)}
 .top-actions{display:flex;flex-wrap:wrap;gap:8px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
 
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:14px}
-.grid[data-n="1"]{grid-template-columns:minmax(0,820px)}
-.grid[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
-@media(max-width:600px){.grid[data-n="2"]{grid-template-columns:1fr}}
-.tile{position:relative;aspect-ratio:16/10;background:var(--orange-soft);border:3px solid #fff;border-radius:24px;overflow:hidden;box-shadow:0 6px 0 var(--line)}
-.tile video{width:100%;height:100%;object-fit:cover;display:block;background:var(--orange-soft)}
-.tile.me video{transform:scaleX(-1)}
-.tile .noCam{position:absolute;inset:0;display:grid;place-items:center;font:56px Jua,sans-serif;color:#fff;background:radial-gradient(circle at 50% 42%,var(--orange) 0 26%,var(--orange-soft) 27%)}
-.tile .cap{position:absolute;left:10px;right:10px;bottom:10px;padding:8px 12px;background:rgba(255,255,255,.92);border-radius:16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-.tile .nm{font-family:Jua,sans-serif;font-size:17px}
-.tile .st{font-size:13px;color:var(--mute)}
-.tile .tm{font-family:Jua,sans-serif;font-size:20px;color:var(--orange);white-space:nowrap}
+/* 영상 타일. 자리와 크기는 stage.js가 영상 비율에 맞춰 정해요. --cap은 이름표 높이 */
+.layout.two-side{grid-template-columns:minmax(0,1fr) 738px}
+.layout.two-side .side{display:block;columns:2;column-gap:18px}
+.layout.two-side .side>.panel{break-inside:avoid;margin-bottom:16px}
+.layout.two-side .side>.panel:nth-child(4){break-before:column}
+.grid{position:relative;height:var(--stage,0px)}
+.tile{position:absolute;display:flex;flex-direction:column;background:#fff;border:3px solid #fff;border-radius:16px;overflow:hidden;box-shadow:0 5px 0 var(--line);cursor:zoom-in;user-select:none;-webkit-user-select:none;container-type:inline-size}
+.tile .view{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--orange-soft);container-type:size}
+.tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.tile.me{--flip:-1}
+.tile.me.back,.tile.me.sharing{--flip:1}
+.tile.me video{transform:scaleX(var(--flip))}
+.tile video[data-turn="90"]{--turn:90deg}.tile video[data-turn="180"]{--turn:180deg}.tile video[data-turn="270"]{--turn:270deg}
+.tile video:is([data-turn="90"],[data-turn="180"],[data-turn="270"]){transform:scaleX(var(--flip,1)) rotate(var(--turn))}
+.tile video:is([data-turn="90"],[data-turn="270"]){inset:auto;left:calc(50% - 50cqh);top:calc(50% - 50cqw);width:100cqh;height:100cqw}
+.tile .noCam{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 45%,#fff 0 30%,var(--orange-soft) 31%)}
+.tile .cap{flex:none;height:var(--cap,40px);padding:0 6px 0 10px;display:grid;grid-template:"nm tm btns" auto "st tm btns" auto/minmax(0,1fr) auto auto;align-content:center;align-items:center;column-gap:8px;line-height:1.25}
+.tile .nm{grid-area:nm;font:14px/1.25 Jua,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .st{grid-area:st;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .tm{grid-area:tm;font:16px Jua,sans-serif;color:var(--orange);white-space:nowrap}
+.tile .btns{grid-area:btns;display:flex;gap:4px}
+.tile .btns button{min-width:32px;height:30px;padding:0 8px;border:0;border-radius:99px;background:var(--orange-soft);color:var(--ink);font:13px Jua,sans-serif;white-space:nowrap;cursor:pointer}
+.tile .btns .kick{color:#c94845}
+.tile .btns .turn-btn{font-size:18px;line-height:1}
+@container (max-width:380px){.tile .snap-btn span{display:none}}
+@container (max-width:150px){.tile .btns:has(.kick) :is(.snap-btn,.turn-btn){display:none}}
+/* 좁은 타일: 이름·시간 한 줄, 버튼 한 줄 */
+.tile.tall .cap{grid-template:"nm tm" auto "st btns" auto/minmax(0,1fr) auto;row-gap:4px}
+.tile.tall .tm,.tile.tall .btns{justify-self:end}
+@container (max-width:300px){.tile.tall:not(.away,.novideo) .st{visibility:hidden}}
+@container (max-width:120px){.tile.tall .tm{display:none}}
+/* 크게 보기와 작은 팝업 */
+.tile.main{cursor:zoom-out}
+.grid.solo .tile{cursor:default}
+.tile.mini{z-index:2;border-radius:14px;box-shadow:0 3px 14px rgba(90,67,50,.35);cursor:grab;touch-action:none}
+.tile.mini .cap{grid-template:"nm tm" auto/minmax(0,1fr) auto;padding:0 6px;column-gap:4px}
+.tile.mini .nm,.tile.mini .tm{font-size:12px}
+.tile.mini .st,.tile.mini .btns{display:none}
+.tile.dragging{z-index:3;opacity:.9;cursor:grabbing}
+.stage-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;min-height:36px}
+.stage-bar .hint{margin:0;flex:1 1 220px}
+.stage-bar .hint:empty{display:none}
+.view-btns{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.view-btns .chip[aria-pressed="true"]{border-color:var(--orange);background:var(--orange-soft);color:var(--ink)}
+.view-btns .chip.news{border-color:var(--red);color:#c94845}
+/* 영상 옆에 자리가 남으면 채팅을 옆으로 */
+.videos.chat-side{display:grid;grid-template-columns:minmax(0,1fr) var(--chat);column-gap:16px;align-content:start}
+.videos.chat-side>.knocks{grid-area:1/1/auto/-1}
+.videos.chat-side>.grid{grid-area:2/1}
+.videos.chat-side>.stage-bar{grid-area:3/1}
+.videos.chat-side>.chat{grid-column:2;grid-row:2/span 2;margin-top:0;align-self:start}
+.videos.chat-side .chat-log{max-height:max(120px,calc(var(--stage) - 170px))}
+/* 오른쪽 메뉴 접기. 안 보여도 음악과 타이머는 계속 돌아가야 해서 지우지 않고 숨기기만 해요 */
+.layout.no-side{grid-template-columns:minmax(0,1fr)}
+.layout.no-side .side{position:absolute;width:360px;height:0;overflow:hidden;visibility:hidden}
+/* 전체화면: 영상만 화면 가득 */
+.full-only{display:none}
+body.full{overflow:hidden}
+body.full :is(.top,.side){visibility:hidden}
+body.full .videos{position:fixed;inset:0;z-index:20;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr);gap:8px;padding:8px;background:var(--bg);overflow:auto}
+body.full .grid{grid-area:1/1;height:auto}
+body.full .stage-bar{grid-area:2/1;margin:0;justify-content:center;position:relative;z-index:4}
+body.full .stage-bar .hint{flex-basis:100%;text-align:center}
+body.full .view-btns{margin:0 auto;justify-content:center;gap:5px}
+body.full .view-btns .chip{padding:0 8px;font-size:14px;min-height:40px}
+body.full .view-btns .chip span{display:none}
+@media(max-width:380px){body.full .view-btns{gap:4px}body.full .view-btns .chip{padding:0 6px;font-size:13px}}
+body.full .full-only{display:inline-block}
+body.full .knocks{position:absolute;top:8px;left:8px;right:8px;margin:0}
+body.full .chat{display:none}
+/* 발열 줄이기: 계속 움직이는 그림이 있으면 화면을 쉬지 않고 다시 그려요 */
+body.eco .mascot,body.eco .tile .noCam svg{animation:none!important}
 .tile.focus{border-color:var(--orange)}
 .tile.rest{border-color:var(--mint)}
 .tile.rest .tm{color:#3fa883}
@@ -192,7 +252,7 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .emojis{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .emo{font-size:22px;min-width:44px;min-height:40px;border:2px solid var(--line);background:#fff;border-radius:12px;cursor:pointer}
 .emo:active{transform:scale(.9)}
-.tile .float{position:absolute;bottom:60px;font-size:40px;pointer-events:none;animation:floatUp 2.6s ease-out forwards}
+.tile .float{position:absolute;bottom:8px;font-size:40px;pointer-events:none;animation:floatUp 2.6s ease-out forwards}
 @keyframes floatUp{0%{opacity:0;transform:translateY(0) scale(.6)}15%{opacity:1;transform:translateY(-10px) scale(1.1)}100%{opacity:0;transform:translateY(-140px) scale(1)}}
 @media(prefers-reduced-motion:reduce){.tile .float{animation:none;opacity:1}}
 
@@ -223,9 +283,6 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .amt-bar{flex-basis:100%}
 
 /* 화면 공유 */
-.tile.sharing{aspect-ratio:16/10;grid-column:1/-1;background:#2b2118}
-.tile.sharing video{object-fit:contain;background:#2b2118}
-.tile.me.sharing video{transform:none}
 .tile.sharing .noCam{display:none}
 
 /* 캐릭터 */
@@ -236,7 +293,6 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .av-btn svg{width:56px;height:56px}
 .av-btn[aria-checked=true]{border-color:var(--orange);background:var(--orange-soft);box-shadow:0 3px 0 #f1c39a}
 .av-btn .m-closed,.tile .noCam .m-closed{display:none}
-.tile .noCam{background:radial-gradient(circle at 50% 45%,#fff 0 30%,var(--orange-soft) 31%)}
 .tile .noCam svg{width:46%;height:auto;max-height:70%}
 .tile .noCam.sleep .m-open{display:none}.tile .noCam.sleep .m-closed{display:inline}
 @media(prefers-reduced-motion:no-preference){.tile .noCam svg{animation:bob 2.6s ease-in-out infinite}}
@@ -253,10 +309,6 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .vol-row .num{width:2.2em;text-align:right;color:var(--mute)}
 .follow{margin:8px 0 0;display:flex;align-items:center;gap:8px;font-size:14px;color:#3fa883}
 
-/* 큰 화면 유지·크게 보기 */
-.tile{cursor:zoom-in}
-.tile.big{grid-column:1/-1;cursor:zoom-out}
-.tile.me.back video{transform:none}
 /* 작은 채팅창 */
 .chat{padding:12px 14px}
 .chat-h{display:flex;align-items:center;justify-content:space-between;font-size:17px!important;margin-bottom:6px!important}
@@ -276,10 +328,9 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 .facing{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;font-size:15px}.facing select{flex:1;font:16px "Gowun Dodum",sans-serif;min-height:40px;border:2px solid var(--line);border-radius:12px;background:#fffdf9;color:var(--ink);padding:0 8px}
 
 /* 입장 허락·내보내기 */
-.knocks{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.knocks{position:sticky;top:8px;z-index:5;display:flex;flex-direction:column;gap:8px;margin:10px 0}
 .knock{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;background:#fff3e6;border:2px solid var(--orange);border-radius:16px;font-size:15px}
 .knock span{flex:1;min-width:160px}
-.tile .kick{position:absolute;top:10px;right:10px;min-height:32px;padding:0 10px;border:0;border-radius:99px;background:rgba(255,255,255,.92);color:var(--red);font:13px Jua,sans-serif;cursor:pointer;opacity:.85}
 .settings label.row small{display:inline}
 
 /* 잠금 */
@@ -357,7 +408,6 @@ body.resting .m-closed,body.resting .m-zz{display:inline}
 @media (prefers-reduced-motion:reduce){.g-nb-av.hop{animation:none}}
 
 /* 사진 찍기 */
-.snap-btn{position:absolute;top:10px;left:10px;min-height:36px;padding:0 12px;border:0;border-radius:99px;background:rgba(255,255,255,.92);color:var(--ink);font:14px Jua,sans-serif;cursor:pointer}
 .snap-bar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;width:max-content;max-width:94vw;padding:10px 16px;background:#fff;border:3px solid var(--orange);border-radius:24px;box-shadow:0 6px 0 var(--line)}
 .snap-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px}
 .snap-row+.snap-row{margin-top:8px}

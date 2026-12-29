@@ -75,10 +75,12 @@
     facing = $('jFacing').value === 'environment' ? 'environment' : 'user'; store.set('facing', facing);
     localStream = await getStream($('jCam').checked);
     $('join').hidden = true; $('room').hidden = false;
+    scrollTo(0, 0); // 입장 화면을 내린 채로 들어오면 영상과 입장 허락 알림이 화면 밖에 있어요
     history.replaceState(null, '', location.pathname);
     $('roomInfo').textContent = '연결 중…';
     $('roomCode').replaceChildren(codeRow(room));
     addTile('me', name, localStream, true);
+    window.studyStage.start(isPhone && Math.min(screen.width, screen.height) < TABLET_PX);
     updateFlipBtn();
     if ($('jCam').checked && !hasCam && camFail) $('netMsg').textContent = camFail;
     startPeer();
@@ -87,16 +89,53 @@
   // 화질: 가능하면 1280×720, 초당 24장. 노트·책 글씨가 잘 보이도록 선명도 우선.
   const VIDEO_HQ = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
   const isPhone = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
-  const camOpts = () => Object.assign({}, VIDEO_HQ, { facingMode: { ideal: facing } }); // 기본은 전면(내 얼굴)
-  function tuneSenders(pc) {
-    if (!pc || !pc.getSenders) return;
-    pc.getSenders().forEach((s) => {
-      if (!s.track || s.track.kind !== 'video' || !s.getParameters) return;
-      const p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-      const isScreen = typeof screenTrack !== 'undefined' && screenTrack && s.track === screenTrack;
-      p.encodings[0].maxBitrate = isScreen ? 2500000 : 1500000;
-      p.degradationPreference = 'maintain-resolution';
-      s.setParameters(p).catch(() => {});
+  const TABLET_PX = 600; // 짧은 쪽이 이보다 길면 태블릿으로 봐요
+  const camOpts = (face) => Object.assign({}, VIDEO_HQ, eco ? { frameRate: { ideal: ECO_FPS, max: 30 } } : {}, { facingMode: { ideal: face || facing } }); // 기본은 전면(내 얼굴)
+
+  // ---------- 발열 줄이기 (휴대폰은 처음부터 켜져 있어요) ----------
+  // 영상은 사람마다 따로 압축해서 보내요. 그래서 사람이 늘수록 한 사람에게 보내는 크기를 줄여 폰이 할 일을 비슷하게 맞춰요.
+  const FPS = 30, ECO_FPS = 15;
+  const ECO_STEPS = [{ scale: 1, rate: 1000000 }, { scale: 1.5, rate: 700000 }, { scale: 2, rate: 400000 }]; // 상대가 1명 / 2명 / 3명 이상
+  let eco = store.get('eco', isPhone) === true;
+  const isEco = (id) => eco || !!(members[id] || {}).eco; // 둘 중 한 명만 켜도 줄여요. 받는 쪽 폰도 덜 뜨거워져요
+  function applyEco() { $('ecoChk').checked = eco; document.body.classList.toggle('eco', eco); }
+  $('ecoChk').addEventListener('change', () => {
+    eco = $('ecoChk').checked; store.set('eco', eco); applyEco();
+    const cam = hasCam && localStream && localStream.getVideoTracks()[0];
+    if (cam) cam.applyConstraints(camOpts()).catch((e) => console.warn('eco: 카메라 속도 바꾸기', e));
+    sendStatus(); renderMembers();
+  });
+  applyEco();
+  // H.264는 거의 모든 폰이 전용 칩으로 처리해서 덜 뜨거워요. 이 설정을 모르는 브라우저는 쓰던 방식 그대로 보내요.
+  function useH264(s) {
+    const p = s.getParameters(); const h264 = (p.codecs || []).find((c) => /\/h264$/i.test(c.mimeType));
+    if (!h264 || !p.encodings || !p.encodings.length) return null;
+    p.encodings[0].codec = h264;
+    return s.setParameters(p);
+  }
+  let tuned = '';
+  function retune() { // 사람 수나 발열 줄이기가 바뀌었을 때만 다시 맞춰요
+    const now = Object.keys(calls).map((id) => id + isEco(id)).join();
+    if (now === tuned) return;
+    tuned = now; Object.keys(calls).forEach((id) => tuneSenders(calls[id].peerConnection, id));
+  }
+  function tuneSender(s, id) {
+    if (!s.track || !calls[id]) return null; // 차례를 기다리는 사이 나간 사람이에요
+    const p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+    const isScreen = !!screenTrack && s.track === screenTrack;
+    const light = !isScreen && isEco(id), step = ECO_STEPS[Math.min(Object.keys(calls).length, ECO_STEPS.length) - 1] || ECO_STEPS[0];
+    p.encodings[0].maxBitrate = isScreen ? 2500000 : light ? step.rate : 1500000;
+    p.encodings[0].maxFramerate = light ? ECO_FPS : FPS;
+    p.encodings[0].scaleResolutionDownBy = light ? step.scale : 1;
+    if (!light) delete p.encodings[0].codec; // 발열 줄이기를 끄거나 화면을 공유하면 방식은 브라우저가 고르게 맡겨요
+    p.degradationPreference = 'maintain-resolution';
+    return s.setParameters(p).then(() => (light ? useH264(s) : null));
+  }
+  const tuning = new WeakMap(); // 앞의 설정이 끝나기 전에 또 바꾸면 브라우저가 거절해서, 보내는 영상마다 차례로 해요
+  function tuneSenders(pc, id) {
+    if (!pc || !pc.getSenders || pc.signalingState === 'closed') return;
+    pc.getSenders().filter((s) => s.track && s.track.kind === 'video' && s.getParameters).forEach((s) => {
+      tuning.set(s, (tuning.get(s) || Promise.resolve()).then(() => tuneSender(s, id)).catch((e) => console.warn('영상 보내기 설정', e)));
     });
   }
   let camFail = '';
@@ -281,19 +320,19 @@
     let t = tiles[key];
     if (!t) {
       const box = el('div', 'tile' + (isMe ? ' me' : ''));
-      box.title = '눌러서 크게 보기';
-      box.addEventListener('click', () => { const on = !box.classList.contains('big'); document.querySelectorAll('.tile.big').forEach((x) => x.classList.remove('big')); if (on) box.classList.add('big'); });
+      const view = el('div', 'view'); // 영상 자리. 이름표와 버튼은 영상을 가리지 않게 그 아래에 둬요
       const video = el('video'); video.autoplay = true; video.playsInline = true; video.muted = !!isMe;
       const noCam = el('div', 'noCam'); noCam.hidden = true;
       const cap = el('div', 'cap');
-      const left = el('div'); const nm = el('div', 'nm'); const st = el('div', 'st');
-      left.append(nm, st);
-      const tm = el('div', 'tm num');
-      cap.append(left, tm);
-      const snap = snapButton(key);
-      box.append(video, noCam, cap, snap);
+      const nm = el('div', 'nm'); const st = el('div', 'st'); const tm = el('div', 'tm num');
+      const btns = el('div', 'btns'); const snap = snapButton(key); const turnBtn = turnButton(key);
+      btns.append(snap, turnBtn);
+      cap.append(nm, st, tm, btns);
+      view.append(video, noCam);
+      box.append(view, cap);
       $('grid').append(box);
-      t = tiles[key] = { box, video, nm, st, tm, noCam, snap, at: Date.now() };
+      t = tiles[key] = { box, view, video, nm, st, tm, noCam, btns, snap, turnBtn, turn: 0, at: Date.now() };
+      window.studyStage.add(key, t);
     }
     if (stream && t.video.srcObject !== stream) {
       t.video.srcObject = stream;
@@ -306,7 +345,7 @@
     if (isMe && t.av !== myAvatar) { t.noCam.innerHTML = avatarSVG(myAvatar); t.av = myAvatar; }
     return t;
   }
-  function removeTile(key) { const t = tiles[key]; if (t) { t.box.remove(); delete tiles[key]; } }
+  function removeTile(key) { const t = tiles[key]; if (t) { t.box.remove(); delete tiles[key]; window.studyStage.remove(key); } }
 
   // ---------- PeerJS 연결 ----------
   // 방 코드를 그대로 쓰지 않고 바꿔서(SHA-256) 중계 서버에도 방 코드가 드러나지 않게 해요.
@@ -399,7 +438,7 @@
   }
   function wireCall(call) {
     calls[call.peer] = call;
-    const tune = () => tuneSenders(call.peerConnection);
+    const tune = () => tuneSenders(call.peerConnection, call.peer);
     setTimeout(tune, 1500); setTimeout(tune, 5000);
     call.on('stream', (s) => {
       tune();
@@ -555,6 +594,8 @@
       awayAt: Date.now(),
       sharing: !!i.sharing,
       snap: !!i.snap,
+      turn: [90, 180, 270].includes(i.turn) ? i.turn : 0,
+      eco: !!i.eco,
       timer: { mode: t.mode === 'watch' ? 'watch' : 'pomo', phase: t.phase === 'break' ? 'break' : 'focus', running: !!t.running, endAt: +t.endAt || 0, remain: +t.remain || 0, startAt: +t.startAt || 0, acc: +t.acc || 0 }
     };
   }
@@ -582,8 +623,7 @@
       t.nm.textContent = m.name + (key === 'me' ? ' (나)' : '') + (!isHost && id === hostId ? ' (방장)' : '') + (m.lv ? ' · Lv.' + m.lv : '') + (m.fire ? ' 🔥' + m.fire : '') + (m.mic ? ' 🎙' : '');
       if (t.av !== m.avatar) { t.noCam.innerHTML = avatarSVG(m.avatar); t.av = m.avatar; }
       t.noCam.hidden = m.cam && !noVideo;
-      t.box.classList.toggle('sharing', !!m.sharing);
-      if (m.sharing) t.st.textContent = '화면 공유 중' + (m.status ? ' · ' + m.status : '');
+      window.studyStage.set(key, { wide: !!m.sharing, turn: (m.turn + (key === 'me' ? 0 : t.turn)) % 360 });
       t.st.textContent = m.status || (m.timer.running ? (m.timer.phase === 'break' ? '쉬는 중' : '집중 중') : '대기 중');
       let sec = 0;
       if (m.timer.mode === 'watch') sec = m.timer.acc + (m.timer.running ? (Date.now() - m.timer.startAt) / 1000 : 0);
@@ -594,20 +634,23 @@
       t.box.classList.toggle('rest', m.timer.running && m.timer.phase === 'break');
       t.noCam.classList.toggle('sleep', m.timer.phase === 'break');
       t.snap.hidden = !(snapOk(key) && t.video.videoWidth);
+      t.turnBtn.hidden = !m.cam || noVideo || (key === 'me' && m.sharing);
       if (isHost && key !== 'me' && !t.kick) {
         t.kick = el('button', 'kick', '내보내기'); t.kick.type = 'button';
-        t.kick.addEventListener('click', (ev) => { ev.stopPropagation(); if (t.kick.dataset.sure) kick(id); else { t.kick.dataset.sure = '1'; t.kick.textContent = '정말 내보낼까요?'; setTimeout(() => { delete t.kick.dataset.sure; t.kick.textContent = '내보내기'; }, 3000); } });
-        t.box.append(t.kick);
+        t.kick.addEventListener('click', (ev) => { ev.stopPropagation(); if (t.kick.dataset.sure) kick(id); else { t.kick.dataset.sure = '1'; t.kick.textContent = '정말요?'; setTimeout(() => { delete t.kick.dataset.sure; t.kick.textContent = '내보내기'; }, 3000); } });
+        t.btns.append(t.kick);
       }
       const awayMs = key === 'me' ? (awaySince ? Date.now() - awaySince : 0) : (m.away ? m.away + (Date.now() - (m.awayAt || Date.now())) : 0);
       t.box.classList.toggle('away', awayMs > 0);
       if (awayMs > 0) t.st.textContent = '👀 딴짓 중 · ' + Math.max(1, Math.round(awayMs / 60000)) + '분째';
+      t.box.classList.toggle('novideo', noVideo);
       if (noVideo) t.st.textContent = Date.now() - t.at < VIDEO_WAIT_MS ? '영상 연결 중…' : '영상 없이 연결됨';
     });
     const n = Object.keys(all).length; // 타일 수가 아니라 연결된 사람 수
-    $('grid').dataset.n = String(Math.min(n, 3));
     const host = !isHost && members[hostId] ? ' · 방장 ' + members[hostId].name : '';
     $('roomInfo').textContent = (isHost ? '내가 방장' : '참가 중') + host + ' · ' + n + '명';
+    $('fullCam').textContent = camOn ? '📷 끄기' : '📷 켜기'; $('fullMic').textContent = micOn ? '🎤 끄기' : '🎤 켜기';
+    retune();
     if (window.studySnap) window.studySnap.check(); // 찍히던 사람이 카메라를 끄거나 나가면 바로 끝내요
   }
 
@@ -649,8 +692,28 @@
     asked = { id, at: Date.now() }; sendSnap({ t: 'snap', id });
   }
   function snapButton(key) {
-    const b = el('button', 'snap-btn', '📸 찍기'); b.type = 'button'; b.hidden = true;
+    const b = el('button', 'snap-btn', '📸'); b.type = 'button'; b.hidden = true;
+    b.append(el('span', null, ' 찍기')); b.title = '사진 찍기'; b.setAttribute('aria-label', '사진 찍기');
     b.addEventListener('click', (ev) => { ev.stopPropagation(); askSnap(key); });
+    return b;
+  }
+
+  // ---------- 화면 돌리기 ----------
+  // 내 화면을 돌리면 모두에게 돌아간 채로 보이고, 남의 화면을 돌리면 내 화면에서만 돌아가요.
+  // 영상을 다시 만들지 않고 보여줄 때만 돌려서 폰이 더 뜨거워지지 않아요.
+  let myTurn = 0;
+  function turnTile(key) {
+    const t = tiles[key]; if (!t) return;
+    if (key !== 'me') t.turn = (t.turn + 90) % 360;
+    else { // 내 전면 카메라는 거울처럼 뒤집어 보여서, 반대로 돌려야 누른 사람 눈에 시계 방향이에요
+      myTurn = (myTurn + (facing === 'user' ? 270 : 90)) % 360; sendStatus();
+    }
+    renderMembers();
+  }
+  function turnButton(key) {
+    const b = el('button', 'turn-btn', '↻'); b.type = 'button'; b.hidden = true;
+    b.title = '화면 돌리기'; b.setAttribute('aria-label', '화면 돌리기');
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); turnTile(key); });
     return b;
   }
 
@@ -663,7 +726,7 @@
   function sendVideoTrack(track) {
     Object.values(calls).forEach((c) => {
       const pc = c.peerConnection; if (!pc) return;
-      pc.getSenders().filter((s) => s.track && s.track.kind === 'video').forEach((s) => { s.replaceTrack(track).then(() => tuneSenders(pc)).catch(() => {}); });
+      pc.getSenders().filter((s) => s.track && s.track.kind === 'video').forEach((s) => { s.replaceTrack(track).then(() => tuneSenders(pc, c.peer)).catch(() => {}); });
     });
   }
   async function startShare() {
@@ -674,7 +737,7 @@
       try { screenTrack.contentHint = 'text'; } catch (e) {}
       screenTrack.addEventListener('ended', stopShare);
       sendVideoTrack(screenTrack);
-      const t = tiles.me; if (t) { t.video.srcObject = new MediaStream([screenTrack]); t.box.classList.add('sharing'); }
+      const t = tiles.me; if (t) { t.video.srcObject = new MediaStream([screenTrack]); }
       $('shareBtn').textContent = '공유 끝내기'; $('shareBtn').classList.add('primary');
       sendStatus(); renderMembers();
     } catch (e) { $('netMsg').textContent = '화면 공유를 시작하지 못했어요. 공유할 화면을 고르고 "공유"를 눌러 주세요.'; }
@@ -685,7 +748,7 @@
     screenTrack = null;
     const cam = localStream && localStream.getVideoTracks()[0];
     if (cam) sendVideoTrack(cam);
-    const t = tiles.me; if (t) { t.video.srcObject = localStream; t.box.classList.remove('sharing'); t.video.play().catch(() => {}); }
+    const t = tiles.me; if (t) { t.video.srcObject = localStream; t.video.play().catch(() => {}); }
     $('shareBtn').textContent = '화면 공유'; $('shareBtn').classList.remove('primary');
     sendStatus(); renderMembers();
   }
@@ -706,7 +769,7 @@
     if (!hasCam) return;
     const next = facing === 'user' ? 'environment' : 'user';
     try {
-      const ns = await navigator.mediaDevices.getUserMedia({ video: Object.assign({}, VIDEO_HQ, { facingMode: { ideal: next } }) });
+      const ns = await navigator.mediaDevices.getUserMedia({ video: camOpts(next) });
       const nt = ns.getVideoTracks()[0]; if (!nt) return;
       try { nt.contentHint = 'detail'; } catch (e) {}
       const old = localStream.getVideoTracks()[0];
@@ -748,7 +811,7 @@
     if (m.react && !quiet) floatEmoji(m.from, m.text);
     if (m.sys && !quiet) chime(/들어왔어요$/.test(m.text));
     if (!m.sys && !quiet && !(peer && m.from === peer.id)) { // 다른 사람 메시지가 오면 '톡' 소리
-      ping();
+      ping(); window.studyStage.notice('chat');
       if ($('chatBox').classList.contains('folded')) { unread++; $('chatToggle').textContent = '펼치기 (' + unread + ')'; }
       try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(m.name + ': ' + m.text.slice(0, 40)); } catch (e) {}
     }
@@ -756,7 +819,7 @@
   function floatEmoji(from, emoji) {
     const t = tiles[peer && from === peer.id ? 'me' : from]; if (!t) return;
     const f = el('span', 'float', emoji); f.style.left = (20 + Math.random() * 60) + '%';
-    t.box.append(f); setTimeout(() => f.remove(), 2600);
+    t.view.append(f); setTimeout(() => f.remove(), 2600);
   }
   function sendChat(text, react) {
     if (!peer) { $('netMsg').textContent = '연결된 다음에 보낼 수 있어요.'; return; }
@@ -774,6 +837,8 @@
 
   // ---------- 카메라·마이크·나가기 ----------
   let micOn = false, micDenied = false;
+  $('fullCam').addEventListener('click', () => $('camBtn').click()); // 전체화면에서는 위쪽 버튼이 안 보여요
+  $('fullMic').addEventListener('click', () => $('micBtn').click());
   $('camBtn').addEventListener('click', () => {
     if (!hasCam) { enableCam(); return; }
     const vt = localStream.getVideoTracks()[0];
@@ -848,7 +913,7 @@
   let lastTick = Date.now();
 
   function myInfo() {
-    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, snap: !!window.studySnap, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0, lv: window.studyGame ? window.studyGame.level() : 0, fire: window.studyGame ? window.studyGame.streak() : 0,
+    return { name: me.name, status: $('statusIn').value.trim().slice(0, 30), cam: camOn || !!screenTrack, sharing: !!screenTrack, snap: !!window.studySnap, turn: screenTrack ? 0 : myTurn, eco, avatar: myAvatar, mic: micOn, away: awaySince ? Date.now() - awaySince : 0, lv: window.studyGame ? window.studyGame.level() : 0, fire: window.studyGame ? window.studyGame.streak() : 0,
       timer: { mode: tm.mode, phase: tm.phase, running: tm.running, endAt: tm.endAt, remain: tm.remain, startAt: tm.startAt, acc: tm.acc } };
   }
   function saveTimerPrefs() { store.set('timer', { mode: tm.mode, focusMin: tm.focusMin, breakMin: tm.breakMin }); }
@@ -1112,6 +1177,7 @@
       playMusic(m.url, { follow: true }); box.hidden = true;
     });
     box.append(tx, b); box.hidden = false;
+    window.studyStage.notice('side');
   }
   function onStop(msg) {
     if (follow) { destroyPlayer(); nowMusic = null; follow = false; setMusicUI(); $('musicMsg').textContent = String(msg.by || '공유한 사람').slice(0, 20) + '님이 음악을 껐어요.'; }

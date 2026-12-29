@@ -87,9 +87,11 @@
   const safeName = (s) => s.replace(/[\\/:*?"<>|~\p{C}]/gu, '_').replace(/^[.\s]+|[.\s]+$/g, '') || '친구';
   const fileName = (who, d) => safeName(who) + '-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-'
     + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '-' + pad(d.getMilliseconds(), 3) + '.jpg';
-  function grab(video) { // 누른 순간의 화면을 자르거나 꾸미지 않고 영상 크기 그대로
-    const canvas = el('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0);
+  function grab(video) { // 누른 순간의 화면을 자르거나 꾸미지 않고 영상 크기 그대로. 화면을 돌려 두었으면 보이는 방향으로
+    const w = video.videoWidth, h = video.videoHeight, turn = +video.dataset.turn || 0, sideways = turn % 180 !== 0;
+    const canvas = el('canvas'); canvas.width = sideways ? h : w; canvas.height = sideways ? w : h;
+    const g = canvas.getContext('2d');
+    g.translate(canvas.width / 2, canvas.height / 2); g.rotate(turn * Math.PI / 180); g.drawImage(video, -w / 2, -h / 2);
     return canvas;
   }
   const toBlob = (canvas) => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('빈 사진'))), 'image/jpeg', JPEG_QUALITY));

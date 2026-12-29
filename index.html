@@ -8,7 +8,7 @@
 <title>귤귤 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -113,9 +113,20 @@
 
   <div class="layout">
     <section class="videos" aria-label="참가자 화면">
-      <div id="grid" class="grid"></div>
       <div id="knocks" class="knocks" hidden></div>
-      <p class="hint" id="netMsg"></p>
+      <div id="grid" class="grid"></div>
+      <div class="stage-bar">
+        <p class="hint" id="netMsg"></p>
+        <div class="view-btns" id="viewBtns" role="group" aria-label="화면 배치">
+          <button type="button" class="chip" id="viewGrid" aria-pressed="true" hidden>나란히</button>
+          <button type="button" class="chip" id="viewFocus" aria-pressed="false" hidden>크게<span> + 팝업</span></button>
+          <button type="button" class="chip" id="viewSwap" aria-label="자리 바꾸기" hidden>⇄<span> 자리 바꾸기</span></button>
+          <button type="button" class="chip full-only" id="fullCam">📷 카메라</button>
+          <button type="button" class="chip full-only" id="fullMic">🎤 마이크</button>
+          <button type="button" class="chip" id="viewFull">⛶ 전체화면</button>
+          <button type="button" class="chip" id="viewFold">메뉴 접기</button>
+        </div>
+      </div>
       <section class="panel chat" id="chatBox">
         <h2 class="chat-h">채팅 <button class="chip" id="chatToggle" type="button">접기</button></h2>
         <ul id="chatLog" class="chat-log" aria-live="polite"></ul>
@@ -337,6 +348,7 @@
       <p class="hint" id="snapSetMsg" role="status"></p>
       <p class="hint" id="snapSetFolder">다운로드·바탕화면·문서 폴더 자체는 브라우저가 막으니, 그 안에 새 폴더를 만들어 골라요.</p>
     </div>
+    <label class="row"><input type="checkbox" id="ecoChk"> 발열 줄이기 <small class="hint">(영상을 가볍게 보내요. 바로 바뀌어요)</small></label>
     <label class="row"><input type="checkbox" id="sApprove"> 새로 들어오는 사람은 내가 허락하기 (방장일 때)</label>
     <label class="row"><input type="checkbox" id="sRemember"> AI 키를 이 기기에 기억하기 <small class="hint">(끄면 창을 닫을 때 지워져요)</small></label>
     <label>내 생활 패턴 <small class="hint">AI가 계획 짤 때 지켜요</small><textarea id="sLife" rows="4" placeholder="예: 평일 9~18시 회사, 저녁 8시부터 공부 가능, 토요일 오전만 공부, 일요일 쉼. 준비 시험: 토익(1/10), 컴활 2급. 교재: 해커스 토익 RC"></textarea></label>
@@ -345,15 +357,17 @@
   </form>
 </dialog>
 
-<script src="lock.js?v=38"></script>
-<script src="config.js?v=38"></script>
+<script src="lock.js?v=39"></script>
+<script src="config.js?v=39"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.enc.js?v=38"></script>
-<script src="app.js?v=38"></script>
-<script src="snap.js?v=38"></script>
-<script src="planner.js?v=38"></script>
-<script src="game.js?v=38"></script>
-<script src="sync.js?v=38"></script>
+<script src="schedule-data.enc.js?v=39"></script>
+<script src="layout.js?v=39"></script>
+<script src="stage.js?v=39"></script>
+<script src="app.js?v=39"></script>
+<script src="snap.js?v=39"></script>
+<script src="planner.js?v=39"></script>
+<script src="game.js?v=39"></script>
+<script src="sync.js?v=39"></script>
 </body>
 </html>
