@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const SKIP = new Set(['sr:apiKey', 'sr:gemKey', 'sr:linkedUser', 'sr:syncAt', 'sr:pinHash', 'sr:pinSalt', 'sr:view', 'sr:pip', 'sr:fold', 'sr:eco']);
+  const SKIP = new Set(['sr:apiKey', 'sr:gemKey', 'sr:linkedUser', 'sr:syncAt', 'sr:pinHash', 'sr:pinSalt', 'sr:view', 'sr:pip', 'sr:fold', 'sr:chatpop', 'sr:eco']);
   const ok = window.SUPABASE_URL && window.SUPABASE_ANON_KEY && window.supabase && window.supabase.createClient;
   const setState = (t) => { const s = $('syncState'); if (s) s.textContent = t; };
 

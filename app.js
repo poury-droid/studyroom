@@ -811,7 +811,7 @@
     if (m.react && !quiet) floatEmoji(m.from, m.text);
     if (m.sys && !quiet) chime(/들어왔어요$/.test(m.text));
     if (!m.sys && !quiet && !(peer && m.from === peer.id)) { // 다른 사람 메시지가 오면 '톡' 소리
-      ping(); window.studyStage.notice('chat');
+      ping(); window.studyChat.notice();
       if ($('chatBox').classList.contains('folded')) { unread++; $('chatToggle').textContent = '펼치기 (' + unread + ')'; }
       try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(m.name + ': ' + m.text.slice(0, 40)); } catch (e) {}
     }
@@ -1177,7 +1177,7 @@
       playMusic(m.url, { follow: true }); box.hidden = true;
     });
     box.append(tx, b); box.hidden = false;
-    window.studyStage.notice('side');
+    window.studyStage.notice();
   }
   function onStop(msg) {
     if (follow) { destroyPlayer(); nowMusic = null; follow = false; setMusicUI(); $('musicMsg').textContent = String(msg.by || '공유한 사람').slice(0, 20) + '님이 음악을 껐어요.'; }

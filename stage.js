@@ -84,11 +84,13 @@
     if (!width || !order.length || drag) return;
     const sideOpen = !oneColumn.matches && !folded;
     const W = full ? $('grid').clientWidth : width - (sideOpen ? L.SIDE + L.SIDE_GAP : 0), H = full ? $('grid').clientHeight : stageHeight();
-    const extra = full ? { chat: 0, twoSide: false } : L.spare(W, plan(W, H).used, sideOpen);
+    const videoOnly = full || (folded && !oneColumn.matches); // 채팅은 켜고 끄는 작은 창으로(chatbox.js)
+    const extra = videoOnly ? { chat: 0, twoSide: false } : L.spare(W, plan(W, H).used, sideOpen);
     const p = plan(W - (extra.chat ? extra.chat + L.CHAT_GAP : 0) - (extra.twoSide ? L.SIDE + L.SIDE_GAP : 0), H);
     layoutBox.classList.toggle('two-side', extra.twoSide);
     layoutBox.classList.toggle('no-side', !oneColumn.matches && folded);
     videos.classList.toggle('chat-side', extra.chat > 0);
+    window.studyChat.float(videoOnly);
     videos.style.setProperty('--chat', extra.chat + 'px');
     videos.style.setProperty('--stage', p.height + 'px');
     order.forEach((k, i) => place(k, p.rects[i], p.cap));
@@ -128,8 +130,7 @@
     $('viewFold').textContent = folded ? '메뉴 펼치기' + count : '메뉴 접기';
     $('viewFull').classList.toggle('news', full && news > 0); $('viewFold').classList.toggle('news', folded && news > 0);
   }
-  // where: 'chat'은 전체화면에서만, 'side'(음악 같이 듣기)는 메뉴를 접었을 때도 안 보여요
-  function notice(where) { if (full || (where === 'side' && folded && !oneColumn.matches)) { news += 1; label(); } }
+  function notice() { if (full || (folded && !oneColumn.matches)) { news += 1; label(); } } // 음악 같이 듣기 알림은 메뉴 안에 떠요
 
   // ---------- 전체화면 ----------
   // 아이폰 사파리처럼 브라우저 전체화면이 없는 곳에서도, 페이지 안에서는 영상만 화면 가득 보여요.

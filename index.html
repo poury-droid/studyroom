@@ -8,7 +8,7 @@
 <title>귤귤 공부방</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=39">
+<link rel="stylesheet" href="style.css?v=40">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#ff9f5a">
 <link rel="icon" href="icon-192.png">
@@ -123,12 +123,13 @@
           <button type="button" class="chip" id="viewSwap" aria-label="자리 바꾸기" hidden>⇄<span> 자리 바꾸기</span></button>
           <button type="button" class="chip full-only" id="fullCam">📷 카메라</button>
           <button type="button" class="chip full-only" id="fullMic">🎤 마이크</button>
+          <button type="button" class="chip" id="viewChat" aria-pressed="false" hidden>💬<span> 채팅</span></button>
           <button type="button" class="chip" id="viewFull">⛶ 전체화면</button>
           <button type="button" class="chip" id="viewFold">메뉴 접기</button>
         </div>
       </div>
       <section class="panel chat" id="chatBox">
-        <h2 class="chat-h">채팅 <button class="chip" id="chatToggle" type="button">접기</button></h2>
+        <h2 class="chat-h">채팅 <span class="chat-tools"><button class="chip float-only" id="chatAlpha" type="button">반투명</button><button class="chip" id="chatToggle" type="button">접기</button><button class="chip float-only" id="chatHide" type="button" aria-label="채팅창 숨기기">✕</button></span></h2>
         <ul id="chatLog" class="chat-log" aria-live="polite"></ul>
         <div class="emojis" id="emojis">
           <button type="button" class="emo">👍</button><button type="button" class="emo">🔥</button><button type="button" class="emo">💪</button><button type="button" class="emo">👏</button><button type="button" class="emo">☕</button><button type="button" class="emo">😴</button><button type="button" class="emo">🍊</button><button type="button" class="emo">❤️</button>
@@ -357,17 +358,18 @@
   </form>
 </dialog>
 
-<script src="lock.js?v=39"></script>
-<script src="config.js?v=39"></script>
+<script src="lock.js?v=40"></script>
+<script src="config.js?v=40"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="schedule-data.enc.js?v=39"></script>
-<script src="layout.js?v=39"></script>
-<script src="stage.js?v=39"></script>
-<script src="app.js?v=39"></script>
-<script src="snap.js?v=39"></script>
-<script src="planner.js?v=39"></script>
-<script src="game.js?v=39"></script>
-<script src="sync.js?v=39"></script>
+<script src="schedule-data.enc.js?v=40"></script>
+<script src="layout.js?v=40"></script>
+<script src="chatbox.js?v=40"></script>
+<script src="stage.js?v=40"></script>
+<script src="app.js?v=40"></script>
+<script src="snap.js?v=40"></script>
+<script src="planner.js?v=40"></script>
+<script src="game.js?v=40"></script>
+<script src="sync.js?v=40"></script>
 </body>
 </html>
